@@ -61,6 +61,10 @@
 -keep class * extends com.shimmer.reader.help.JsExtensions{*;}
 # 数据类
 -keep class **.data.entities.**{*;}
+# AI 配置通过 Gson 反射读写字段，字段名不能被混淆
+-keepclassmembers class com.shimmer.reader.ui.main.ai.** {
+    <fields>;
+}
 # hutool-core hutool-crypto
 -keep class
 !cn.hutool.core.util.RuntimeUtil,

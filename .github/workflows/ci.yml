@@ -20,6 +20,7 @@ jobs:
   build:
     name: CI / build
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -84,6 +85,33 @@ jobs:
         with:
           name: ci-debug-apk
           path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: ignore
+
+      # 只编 release 变体，不签名：验证 R8/资源压缩与 release 专属配置不会在合并后才炸。
+      - name: Assemble release (R8, unsigned)
+        run: ./gradlew :app:assembleAppRelease -Pabi=arm64-v8a -PenableR8=true --max-workers=2 --stacktrace
+
+      - name: Upload release APK (unsigned)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-release-apk
+          path: app/build/outputs/apk/app/release/*.apk
+          if-no-files-found: ignore
+
+      # 存量 lint 问题尚未清理，先出报告不拦合并；下一轮按报告建立 baseline 后改为硬门禁。
+      - name: Lint (report only)
+        continue-on-error: true
+        run: ./gradlew :app:lintAppDebug --max-workers=2 --stacktrace
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lint-report
+          path: |
+            app/build/reports/lint-results-*.html
+            app/build/reports/lint-results-*.xml
           if-no-files-found: ignore
 
   # 单测与编译分开，避免个别会挂起的用例把编译验证一起拖死。
