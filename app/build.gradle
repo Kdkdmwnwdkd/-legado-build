@@ -28,6 +28,10 @@ def version = project.hasProperty("VERSION_NAME")
 def buildVersionCode = project.hasProperty("VERSION_CODE")
         ? project.property("VERSION_CODE").toString().toInteger()
         : (System.currentTimeMillis().intdiv(60000L) as int)
+// Release 默认开启 R8 与资源压缩；如需快速回退，构建时加 -PenableR8=false。
+def enableR8 = project.hasProperty("enableR8")
+        ? project.property("enableR8").toString().toBoolean()
+        : true
 
 android {
     compileSdk = compile_sdk_version
@@ -93,8 +97,8 @@ android {
             // 避免与同类应用同包名互相覆盖。
             manifestPlaceholders.put("app_name", "@string/app_launcher_name")
 
-            minifyEnabled false
-            shrinkResources = false
+            minifyEnabled enableR8
+            shrinkResources = enableR8
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro', 'cronet-proguard-rules.pro'
         }
         debug {
