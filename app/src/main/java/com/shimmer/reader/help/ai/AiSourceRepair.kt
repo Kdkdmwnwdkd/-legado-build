@@ -3,6 +3,7 @@ package com.shimmer.reader.help.ai
 import android.content.Context
 import android.content.Intent
 import com.shimmer.reader.data.entities.BookSource
+import com.shimmer.reader.ui.main.ai.AiAgentMode
 import com.shimmer.reader.ui.main.ai.AiChatActivity
 
 /**
@@ -17,6 +18,9 @@ object AiSourceRepair {
     fun launch(context: Context, source: BookSource, failure: String? = null) {
         context.startActivity(Intent(context, AiChatActivity::class.java).apply {
             putExtra(AiChatActivity.EXTRA_INITIAL_PROMPT, buildPrompt(source, failure))
+            // 修复是干活的流程，必须带工具。用户可能正停在纯聊天模式，
+            // 这里临时切到普通模式，且不覆盖用户自己的全局选择。
+            putExtra(AiChatActivity.EXTRA_AGENT_MODE, AiAgentMode.NORMAL.id)
         })
     }
 

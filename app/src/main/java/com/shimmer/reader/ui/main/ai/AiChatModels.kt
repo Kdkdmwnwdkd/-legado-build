@@ -5,6 +5,13 @@ import java.util.UUID
 
 @Keep
 enum class AiAgentMode(val id: String) {
+    /**
+     * 纯聊天：不向模型暴露任何工具，也不注入执行计划。
+     *
+     * 和普通模式的区别不是「工具少一点」，而是一个都不给。模型即使幻觉出工具调用，
+     * 因为 tools 为空、toolMap 查不到，也会被 AiToolExecutor 直接拒掉。
+     */
+    CHAT("chat"),
     NORMAL("normal"),
     GOAL("goal"),
     PLAN("plan");

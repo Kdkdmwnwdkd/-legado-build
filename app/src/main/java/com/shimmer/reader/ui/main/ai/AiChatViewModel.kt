@@ -738,6 +738,17 @@ class AiChatViewModel : ViewModel() {
         publish(saveHistory = false)
     }
 
+    /**
+     * 只对本次会话生效，不写回全局设置。
+     *
+     * 用于「AI 修复书源」这类由其他页面带着任务拉起的场景：任务是干活的，
+     * 不能因为用户平时停在纯聊天模式就跑不起来；但用户退出后还得回到自己选的那一档。
+     */
+    fun applyTemporaryAgentMode(mode: AiAgentMode) {
+        currentAgentMode = mode
+        publish(saveHistory = false)
+    }
+
     fun companions(): List<AiChatCompanionConfig> {
         val companions = AppConfig.aiChatCompanionList
         if (companions.size <= 1) return companions

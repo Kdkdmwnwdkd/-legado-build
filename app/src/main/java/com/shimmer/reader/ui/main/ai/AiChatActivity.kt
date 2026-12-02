@@ -36,6 +36,14 @@ class AiChatActivity : BaseActivity<ActivityAiChatBinding>(
     companion object {
         /** 带着任务进来：打开会话后自动把这条消息发出去，「让 AI 修书源」就是这么进来的。 */
         const val EXTRA_INITIAL_PROMPT = "ai_initial_prompt"
+
+        /**
+         * 为本次会话临时指定模式，优先级高于用户当前的全局设置，且**不回写**全局值。
+         *
+         * 「AI 修复书源」必须走带工具的模式：用户可能刚把模式切到纯聊天，
+         * 若沿用全局值，修复任务会在没有工具的情况下空转。
+         */
+        const val EXTRA_AGENT_MODE = "ai_agent_mode"
     }
 
     override val binding by viewBinding(ActivityAiChatBinding::inflate)
@@ -87,6 +95,9 @@ class AiChatActivity : BaseActivity<ActivityAiChatBinding>(
         // 只在首次创建时发：转屏、切主题都会走 onCreate，intent 里的 extra 还在，
         // 不挡住的话同一个修复任务会被重复提交，白烧一份 token 还可能把源改两遍。
         if (savedInstanceState == null) {
+            intent.getStringExtra(EXTRA_AGENT_MODE)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { viewModel.applyTemporaryAgentMode(AiAgentMode.fromId(it)) }
             intent.getStringExtra(EXTRA_INITIAL_PROMPT)?.takeIf { it.isNotBlank() }?.let { prompt ->
                 intent.removeExtra(EXTRA_INITIAL_PROMPT)
                 lifecycleScope.launch {
@@ -136,11 +147,13 @@ class AiChatActivity : BaseActivity<ActivityAiChatBinding>(
             return
         }
         val modes = listOf(
+            AiAgentMode.CHAT,
             AiAgentMode.NORMAL,
             AiAgentMode.GOAL,
             AiAgentMode.PLAN
         )
         val labels = listOf(
+            getString(R.string.ai_chat_mode_chat_desc),
             getString(R.string.ai_chat_mode_normal_desc),
             getString(R.string.ai_chat_mode_goal_desc),
             getString(R.string.ai_chat_mode_plan_desc)
@@ -151,6 +164,10 @@ class AiChatActivity : BaseActivity<ActivityAiChatBinding>(
             refreshToken.intValue += 1
             toastOnUi(
                 when (mode) {
+                    AiAgentMode.CHAT -> getString(
+                        R.string.ai_chat_mode_switched,
+                        getString(R.string.ai_chat_mode_chat)
+                    )
                     AiAgentMode.NORMAL -> getString(
                         R.string.ai_chat_mode_switched,
                         getString(R.string.ai_chat_mode_normal)
