@@ -678,6 +678,7 @@ private fun AiChatTopBar(
             ) {
                 Text(
                     text = when (agentMode) {
+                        AiAgentMode.CHAT -> "Chat"
                         AiAgentMode.GOAL -> "Goal"
                         AiAgentMode.PLAN -> "Plan"
                         AiAgentMode.NORMAL -> ""

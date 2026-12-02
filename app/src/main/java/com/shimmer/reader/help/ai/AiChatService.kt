@@ -71,6 +71,8 @@ object AiChatService {
                 "Instead import with workspace_import_book_source, create drafts with workspace_create_book_source_file, explicitly back up the workspace file, edit with workspace_edit_file, debug with workspace_debug_book_source, and apply with workspace_apply_book_source only after validation or explicit user request. " +
                 "After destructive or high-risk changes, report the backupId and the edited path. " +
                 "Do not paste full book source JSON in chat unless the user explicitly asks for it."
+    private const val AI_CHAT_MODE_PROMPT =
+        "Chat-only mode is active. No tools are available, and any tool call will be rejected. Never claim to have read files, queried the bookshelf, searched book sources, edited text, changed settings, or performed any action. Answer from the conversation and your own knowledge. If the user asks for work that needs tools (fixing a book source, editing content, changing configuration), reply briefly that work mode is required and offer to explain the steps they can take."
     private const val AI_GOAL_MODE_PROMPT =
         "Goal mode is active. Treat the latest user message as a concrete goal. Keep working with tools until the goal is genuinely achieved or a real blocker is proven. Do not stop just because a subtask is done. Before final response, verify the result and state what was completed. If more tool work is needed, call tools instead of giving a final answer."
     private const val AI_PLAN_MODE_PROMPT =
@@ -393,13 +395,20 @@ object AiChatService {
             .plus(skillTools)
             .distinctBy { it.name }
         val tools = when (agentMode) {
+            // 纯聊天一个工具都不给：schema 不发给模型，toolMap 也随之变空，
+            // 模型即使幻觉出工具调用，AiToolExecutor 也会返回 Unknown tool 而不执行。
+            AiAgentMode.CHAT -> emptyList()
             AiAgentMode.PLAN -> resolvedTools.filter { AiToolRegistry.isReadOnlyTool(it.name) }
             else -> resolvedTools
         }
-        val extraToolNames = extraTools.mapTo(hashSetOf()) { it.name }.apply {
-            addAll(skillTools.map { it.name })
-            if (toolOverride != null) {
-                addAll(toolOverride.map { it.name })
+        val extraToolNames = if (agentMode == AiAgentMode.CHAT) {
+            emptySet()
+        } else {
+            extraTools.mapTo(hashSetOf()) { it.name }.apply {
+                addAll(skillTools.map { it.name })
+                if (toolOverride != null) {
+                    addAll(toolOverride.map { it.name })
+                }
             }
         }
         val requestLog = StringBuilder().apply {
@@ -432,7 +441,13 @@ object AiChatService {
                 success = true
             )
         }
-        val agentPlan = AiAgentPlanner.create(preparedContext.messages, tools)
+        // 纯聊天是闲聊场景，不需要「理解目标 → 读本地数据 → 校验结果」这套执行框架，
+        // 注入计划只会让模型把一句普通对话当成待办任务来拆解。
+        val agentPlan = if (agentMode == AiAgentMode.CHAT) {
+            AiAgentPlan("", emptyList())
+        } else {
+            AiAgentPlanner.create(preparedContext.messages, tools)
+        }
         if (agentPlan.steps.isNotEmpty()) {
             AiAgentStateStore.trace(
                 run = agentRun,
@@ -459,7 +474,8 @@ object AiChatService {
             retrievedMemory = retrievedMemory,
             agentPlan = agentPlan,
             activeSkills = activeSkills,
-            systemPrompt = buildModeSystemPrompt(systemPrompt, agentMode)
+            systemPrompt = buildModeSystemPrompt(systemPrompt, agentMode),
+            enableTooling = agentMode != AiAgentMode.CHAT
         )
         if (totalTokensWithDynamicContext > preparedContext.limitTokens) {
             throw AiChatException(
@@ -1269,16 +1285,23 @@ object AiChatService {
         agentPlan: AiAgentPlan = AiAgentPlan("", emptyList()),
         activeSkills: List<AiSkillConfig> = emptyList(),
         systemPrompt: String = AppConfig.aiSystemPrompt.ifBlank { AppConfig.DEFAULT_AI_SYSTEM_PROMPT },
-        personaPrompt: String = AppConfig.aiCurrentPersona?.prompt.orEmpty()
+        personaPrompt: String = AppConfig.aiCurrentPersona?.prompt.orEmpty(),
+        /**
+         * 是否注入与工具相关的系统提示（工作区流程、Skill 目录、「必须先调工具」的要求）。
+         * 纯聊天模式传 false：手上没有工具，却反复被告知「先调工具」，只会让模型空转。
+         */
+        enableTooling: Boolean = true
     ): MutableList<JSONObject> {
         val conversation = mutableListOf<JSONObject>()
         conversation += JSONObject().apply {
             put("role", "system")
             put("content", systemPrompt.ifBlank { AppConfig.DEFAULT_AI_SYSTEM_PROMPT })
         }
-        conversation += JSONObject().apply {
-            put("role", "system")
-            put("content", AI_WORKSPACE_POLICY_PROMPT)
+        if (enableTooling) {
+            conversation += JSONObject().apply {
+                put("role", "system")
+                put("content", AI_WORKSPACE_POLICY_PROMPT)
+            }
         }
         personaPrompt.takeIf { it.isNotBlank() }?.let { prompt ->
             conversation += JSONObject().apply {
@@ -1304,19 +1327,21 @@ object AiChatService {
                 put("content", planPrompt)
             }
         }
-        AiSkillPromptTool.catalogPrompt(activeSkills).takeIf { it.isNotBlank() }?.let { skillCatalog ->
-            conversation += JSONObject().apply {
-                put("role", "system")
-                put("content", skillCatalog)
+        if (enableTooling) {
+            AiSkillPromptTool.catalogPrompt(activeSkills).takeIf { it.isNotBlank() }?.let { skillCatalog ->
+                conversation += JSONObject().apply {
+                    put("role", "system")
+                    put("content", skillCatalog)
+                }
             }
-        }
-        if (requiresBookshelfTool(messages)) {
-            conversation += JSONObject().apply {
-                put("role", "system")
-                put(
-                    "content",
-                    "本轮用户请求涉及本地书架、书籍详情、阅读记录、分组、标签或书源搜索。回复正文前必须先调用合适的本地工具；不要只说明将要查询。需要选择书源时先调用 list_book_sources。search_book_source 的结果会由客户端自动渲染成可点击卡片，回复里不要生成链接、不要输出内部 URL、不要手写 Markdown 打开链接，只需要用自然语言简短说明搜索结果。"
-                )
+            if (requiresBookshelfTool(messages)) {
+                conversation += JSONObject().apply {
+                    put("role", "system")
+                    put(
+                        "content",
+                        "本轮用户请求涉及本地书架、书籍详情、阅读记录、分组、标签或书源搜索。回复正文前必须先调用合适的本地工具；不要只说明将要查询。需要选择书源时先调用 list_book_sources。search_book_source 的结果会由客户端自动渲染成可点击卡片，回复里不要生成链接、不要输出内部 URL、不要手写 Markdown 打开链接，只需要用自然语言简短说明搜索结果。"
+                    )
+                }
             }
         }
         val textMessages = messages.filter { (it.kind ?: AiChatMessage.Kind.TEXT) == AiChatMessage.Kind.TEXT }
@@ -1609,6 +1634,7 @@ object AiChatService {
 
     private fun buildModeSystemPrompt(basePrompt: String, agentMode: AiAgentMode): String {
         val modePrompt = when (agentMode) {
+            AiAgentMode.CHAT -> AI_CHAT_MODE_PROMPT
             AiAgentMode.GOAL -> AI_GOAL_MODE_PROMPT
             AiAgentMode.PLAN -> AI_PLAN_MODE_PROMPT
             AiAgentMode.NORMAL -> ""
@@ -1622,6 +1648,8 @@ object AiChatService {
 
     private fun maxToolRoundsForMode(agentMode: AiAgentMode): Int {
         return when (agentMode) {
+            // 手上没有工具，一轮就能出结果；留多轮只会在模型幻觉出调用时反复空转。
+            AiAgentMode.CHAT -> 1
             AiAgentMode.GOAL -> 256
             else -> AppConfig.aiAgentMaxToolRounds
         }

@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="ai_chat_mode_title">Agent 模式</string>
-    <string name="ai_chat_mode_normal_desc">普通模式：正常对话和工具调用</string>
-    <string name="ai_chat_mode_goal_desc">Goal 模式：持续执行直到目标达成</string>
-    <string name="ai_chat_mode_plan_desc">Plan 模式：只读分析，只写计划不执行</string>
-    <string name="ai_chat_mode_normal">普通模式</string>
-    <string name="ai_chat_mode_goal">Goal 模式</string>
-    <string name="ai_chat_mode_plan">Plan 模式</string>
+    <string name="ai_chat_mode_title">对话模式</string>
+    <string name="ai_chat_mode_chat_desc">聊天模式：只对话，不调用任何工具</string>
+    <string name="ai_chat_mode_normal_desc">工作模式：对话，需要时调用工具</string>
+    <string name="ai_chat_mode_goal_desc">目标模式：持续执行直到目标达成</string>
+    <string name="ai_chat_mode_plan_desc">计划模式：只读分析，只写计划不执行</string>
+    <string name="ai_chat_mode_chat">聊天模式</string>
+    <string name="ai_chat_mode_normal">工作模式</string>
+    <string name="ai_chat_mode_goal">目标模式</string>
+    <string name="ai_chat_mode_plan">计划模式</string>
     <string name="ai_chat_mode_switched">已切换%1$s</string>
     <string name="ai_chat_delete_from_here">删除此条及其之后的所有内容？</string>
 
