@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 图标选择器通过 getIdentifier() 按名称加载 mipmap，资源压缩时需要显式保留。 -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@mipmap/*" />
