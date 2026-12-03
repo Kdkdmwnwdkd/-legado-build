@@ -11,6 +11,7 @@ import com.shimmer.reader.base.BaseActivity
 import com.shimmer.reader.data.appDb
 import com.shimmer.reader.databinding.ActivityAiChatBinding
 import com.shimmer.reader.help.ai.AiImageGalleryManager
+import com.shimmer.reader.help.ai.AiToolRegistry
 import com.shimmer.reader.help.config.AppConfig
 import com.shimmer.reader.lib.dialogs.alert
 import com.shimmer.reader.lib.dialogs.selector
@@ -44,6 +45,15 @@ class AiChatActivity : BaseActivity<ActivityAiChatBinding>(
          * 若沿用全局值，修复任务会在没有工具的情况下空转。
          */
         const val EXTRA_AGENT_MODE = "ai_agent_mode"
+
+        /**
+         * 本次会话固定使用的工具集，取值见 [TOOL_PRESET_SOURCE_REPAIR]。
+         *
+         * 修复书源需要一条固定闭环（导入 → 读 → 改 → 调试 → 落库）。若沿用用户当前的工具开关，
+         * 关掉其中任意一个都会让流程中断；默认集又有 46 个工具，模型很容易选错。
+         */
+        const val EXTRA_TOOL_PRESET = "ai_tool_preset"
+        const val TOOL_PRESET_SOURCE_REPAIR = "source_repair"
     }
 
     override val binding by viewBinding(ActivityAiChatBinding::inflate)
@@ -98,6 +108,9 @@ class AiChatActivity : BaseActivity<ActivityAiChatBinding>(
             intent.getStringExtra(EXTRA_AGENT_MODE)
                 ?.takeIf { it.isNotBlank() }
                 ?.let { viewModel.applyTemporaryAgentMode(AiAgentMode.fromId(it)) }
+            if (intent.getStringExtra(EXTRA_TOOL_PRESET) == TOOL_PRESET_SOURCE_REPAIR) {
+                viewModel.applyToolOverrideForSession(AiToolRegistry.resolveSourceRepairTools())
+            }
             intent.getStringExtra(EXTRA_INITIAL_PROMPT)?.takeIf { it.isNotBlank() }?.let { prompt ->
                 intent.removeExtra(EXTRA_INITIAL_PROMPT)
                 lifecycleScope.launch {

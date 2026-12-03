@@ -11,6 +11,7 @@ import com.shimmer.reader.help.ai.AiAgentInterruption
 import com.shimmer.reader.help.ai.AiAgentStateStore
 import com.shimmer.reader.help.ai.AiChatService
 import com.shimmer.reader.help.ai.AiMemoryContext
+import com.shimmer.reader.help.ai.AiResolvedTool
 import com.shimmer.reader.help.ai.AiTaskKeepAlive
 import com.shimmer.reader.help.ai.AiToolRegistry
 import com.shimmer.reader.help.config.AppConfig
@@ -42,6 +43,9 @@ class AiChatViewModel : ViewModel() {
     private var lastTransientPublishAt: Long = 0L
     private var pendingTransientPublishJob: Job? = null
     private var currentAgentMode: AiAgentMode = AppConfig.aiChatAgentMode
+
+    /** 本次会话固定的工具集，null 表示沿用设置里的开关。 */
+    private var sessionToolOverride: List<AiResolvedTool>? = null
 
     companion object {
         private val requestScope = CoroutineScope(SupervisorJob() + IO)
@@ -210,6 +214,7 @@ class AiChatViewModel : ViewModel() {
                             title = "AI Chat"
                         ),
                         activeSkills = activeSkills,
+                        toolOverride = sessionToolOverride,
                         extraTools = companionExtraTools + AiToolRegistry.resolveMcpTools(activeMcpServerIds),
                         agentMode = requestAgentMode
                     )
@@ -747,6 +752,16 @@ class AiChatViewModel : ViewModel() {
     fun applyTemporaryAgentMode(mode: AiAgentMode) {
         currentAgentMode = mode
         publish(saveHistory = false)
+    }
+
+    /**
+     * 固定本次会话可用的工具集，不写回任何设置。
+     *
+     * 「AI 修复书源」用它把工具收敛到一条闭环上：既不受用户工具开关影响，
+     * 也不会让模型在 46 个 schema 里挑错工具。
+     */
+    fun applyToolOverrideForSession(tools: List<AiResolvedTool>) {
+        sessionToolOverride = tools
     }
 
     fun companions(): List<AiChatCompanionConfig> {
