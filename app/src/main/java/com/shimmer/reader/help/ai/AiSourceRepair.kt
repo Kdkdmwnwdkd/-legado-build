@@ -21,6 +21,8 @@ object AiSourceRepair {
             // 修复是干活的流程，必须带工具。用户可能正停在纯聊天模式，
             // 这里临时切到普通模式，且不覆盖用户自己的全局选择。
             putExtra(AiChatActivity.EXTRA_AGENT_MODE, AiAgentMode.NORMAL.id)
+            // 工具收敛到修复闭环，避免用户关掉其中某个导致流程断裂，也减少 schema 噪音。
+            putExtra(AiChatActivity.EXTRA_TOOL_PRESET, AiChatActivity.TOOL_PRESET_SOURCE_REPAIR)
         })
     }
 
@@ -47,11 +49,14 @@ object AiSourceRepair {
         appendLine("1. 先调 workspace_import_book_source，bookSourceUrl 填上面那个地址，把源导出到工作区，记下返回的 path。后面改规则、调试、落库全部用这个 path 对应的文件。")
         appendLine("2. 用 workspace_read_file 读这个 JSON，看清 searchUrl、ruleSearch 和 checkKeyWord。")
         appendLine("3. 用 fetch_source_html 抓一次搜索页（关键词优先用 checkKeyWord，没有就挑书名或作者里最独特的一个词），看站点现在返回什么：路径变了、结构变了，还是上了验证或跳转。")
-        appendLine("4. 对照 HTML 找出真正坏掉的那一处，能用 workspace_replace_text 就别整段重写。")
+        appendLine("4. 对照 HTML 找出真正坏掉的那一处，能用 workspace_replace_text 就别整段重写；一次只改一处。")
         appendLine("5. 每改一处就用 workspace_debug_book_source（path 填那个文件，key 填搜索关键词）验证，搜索、详情、目录、正文依次过，哪步不过回去改哪步。")
-        appendLine("6. 全部通过后 workspace_apply_book_source 保存，保存后再 debug 一次确认。")
-        appendLine("7. 站点整个没了（域名失效、要登录、整站变空壳）就停手直说，不要猜选择器，也不要把别的书源的规则套过来。")
+        appendLine("6. 调试通过后不要再动文件。落库会校验「文件内容和通过调试的版本一致」，改完没重调会被直接拒绝；确认无误再调 workspace_apply_book_source。")
+        appendLine("7. 同一处连续两次改不好就停下来，别接着猜选择器：说明卡在哪一步、日志里最关键的两三行、你怀疑的原因。")
+        appendLine("8. 不要为了让它通过而删空规则、跳过校验，或把 ruleSearch 改成常量。规则被删掉，用户拿到的是看着能跑、实际什么都搜不到的源。")
+        appendLine("9. 站点整个没了（域名失效、要登录、整站变空壳）就停手直说，不要猜选择器，也不要把别的书源的规则套过来。")
+        appendLine("10. 整个过程最多调试 8 次；超过还不过就按第 7 条停手报告，不要无限重试。")
         appendLine()
-        append("最后用一两句话说明改了什么、验证结果如何。")
+        append("最后用几句话说明：改了哪几处、每处的调试结果、现在是修好了还是仍有问题（卡在哪一步）。")
     }
 }

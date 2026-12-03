@@ -57,6 +57,24 @@ object AiWorkspaceTool {
     )
     private val allowedFileNames = setOf("readme", "license", "notice", "dockerfile", "makefile")
 
+    /**
+     * 每个工作区文件最近一次调试的结论，用来给「落库」把关。
+     *
+     * 没有这张表时，apply 只能靠注释假设「模型刚调试过」——模型完全可以跳过调试直接写库，
+     * 用户拿到的就是一个没验证过的源，而且原源已被覆盖。这里用「文件内容哈希 + 成功标记」
+     * 把假设变成校验：改完没重调、调试失败、调试完又改过，三种情况都会被拦下。
+     *
+     * 只存进程内：进程重启后一律要求重新调试，宁可多花一次调试，不可放过未验证的写入。
+     */
+    private data class DebugVerification(
+        val sha256: String,
+        val success: Boolean,
+        val at: Long
+    )
+
+    private const val DEBUG_VERIFICATION_TTL_MS = 30 * 60 * 1000L
+    private val debugVerifications = java.util.concurrent.ConcurrentHashMap<String, DebugVerification>()
+
     private data class LiteralReplacement(
         val oldText: String,
         val newText: String,
@@ -689,6 +707,7 @@ object AiWorkspaceTool {
         val sessionId = sessionId(args)
         val source = sourceFromWorkspace(sessionId, args.optString("path"))
             ?: return@coroutineScope error("invalid book source file")
+        val debugFile = resolvePath(sessionId, args.optString("path")).getOrNull()
         val key = args.optString("key")
             .ifBlank { source.ruleSearch?.checkKeyWord.orEmpty() }
             .ifBlank { "我的" }
@@ -712,6 +731,16 @@ object AiWorkspaceTool {
                 Debug.cancelDebug()
             }
         }
+        // 记录这次调试对应的文件版本。失败也记：apply 时能区分「没调过」和「调了但没过」。
+        if (debugFile != null && debugFile.isFile) {
+            readWorkspaceText(debugFile).getOrNull()?.let { text ->
+                debugVerifications["$sessionId:${relativePath(sessionId, debugFile)}"] = DebugVerification(
+                    sha256 = sha256(text),
+                    success = state == 1000,
+                    at = System.currentTimeMillis()
+                )
+            }
+        }
         ok()
             .put("sessionId", sessionId)
             .put("path", args.optString("path"))
@@ -730,6 +759,29 @@ object AiWorkspaceTool {
             ?: return error("invalid book source file")
         if (source.bookSourceUrl.isBlank()) return error("bookSourceUrl is empty")
         if (source.bookSourceName.isBlank()) return error("bookSourceName is empty")
+        val file = resolvePath(sessionId, args.optString("path"))
+            .getOrElse { return error(it.message ?: "invalid path") }
+        val currentHash = readWorkspaceText(file)
+            .getOrElse { return error(it.message ?: "invalid book source file") }
+            .let(::sha256)
+        val force = args.optBoolean("force", false)
+        val verification = debugVerifications["$sessionId:${relativePath(sessionId, file)}"]
+        val verified = verification != null &&
+                verification.success &&
+                verification.sha256 == currentHash &&
+                System.currentTimeMillis() - verification.at <= DEBUG_VERIFICATION_TTL_MS
+        if (!verified && !force) {
+            val reason = when {
+                verification == null -> "这个文件还没有调试记录"
+                !verification.success -> "上一次调试没有通过"
+                verification.sha256 != currentHash -> "调试之后文件又被改过，当前版本没有验证过"
+                else -> "调试记录已超过 30 分钟，可能已经过期"
+            }
+            return error(
+                "拒绝落库：$reason。请先对当前文件调用 workspace_debug_book_source，" +
+                        "确认返回 success=true 后再 apply；如果用户明确要求跳过验证，才传 force=true。"
+            )
+        }
         val oldSource = appDb.bookSourceDao.getBookSource(source.bookSourceUrl)
         // 能走到应用这一步，说明刚在调试里跑通过。校验时自动打的「搜索失效」分组和
         // // Error: 注释留着只会让用户以为还没修好，源也会一直停在禁用状态，这里一并清掉。
@@ -760,6 +812,7 @@ object AiWorkspaceTool {
             .put("saved", true)
             .put("bookSourceUrl", source.bookSourceUrl)
             .put("bookSourceName", source.bookSourceName)
+            .put("verified", verified)
             .put("clearedInvalidGroups", wasInvalid)
             .put("databaseBackupPath", backupPath ?: JSONObject.NULL)
             .toString()
@@ -1585,10 +1638,13 @@ object AiWorkspaceTool {
 
     private fun applyBookSourceDefinition() = functionDef(
         TOOL_APPLY_BOOK_SOURCE,
-        "Parse a workspace source JSON file and save it to the local book source database. Existing database source is copied to workspace backup first.",
+        "Parse a workspace source JSON file and save it to the local book source database. Existing database source is copied to workspace backup first. " +
+                "The file must have passed workspace_debug_book_source with success=true after its last modification; otherwise the call is rejected. " +
+                "Only set force=true when the user explicitly asks to skip verification.",
         JSONObject()
             .put("sessionId", stringProp("Optional workspace session id."))
             .put("path", stringProp("Workspace source JSON path."))
+            .put("force", booleanProp("Skip the debug-verification gate. Default false."))
     )
 
     private fun functionDef(name: String, description: String, properties: JSONObject): JSONObject {

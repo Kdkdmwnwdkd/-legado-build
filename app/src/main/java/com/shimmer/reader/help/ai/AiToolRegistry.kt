@@ -451,6 +451,33 @@ object AiToolRegistry {
         return stored.ifEmpty { defaultEnabledTools }
     }
 
+    /**
+     * 「AI 修复书源」固定要用的工具集。
+     *
+     * 不走 resolveAvailableTools：默认集有 46 个工具，schema 全发给模型既费 token 又容易选错；
+     * 而用户可能为了省 token 在设置里关掉其中某个，修复流程就会走到一半发现手上没工具。
+     * 这里固定成一条最小闭环：导入 → 读 → 改 → 备份 → 对比 → 调试 → 落库，外加抓网页源码。
+     */
+    val sourceRepairToolNames = setOf(
+        "workspace_import_book_source",
+        "workspace_read_file",
+        "workspace_read_lines",
+        "workspace_read_matches",
+        "workspace_replace_text",
+        "workspace_replace_regex",
+        "workspace_edit_lines",
+        "workspace_insert_text",
+        "workspace_create_backup",
+        "workspace_diff_file",
+        "workspace_debug_book_source",
+        "workspace_apply_book_source",
+        "fetch_source_html"
+    )
+
+    fun resolveSourceRepairTools(): List<AiResolvedTool> {
+        return nativeResolvedTools().filter { it.name in sourceRepairToolNames }
+    }
+
     suspend fun resolveReadTools(includeMcp: Boolean = false): List<AiResolvedTool> {
         return when (AppConfig.aiReadToolMode) {
             AppConfig.AI_READ_TOOL_MODE_ALL -> resolveAllTools(includeMcp)
