@@ -74,6 +74,7 @@ fun CheckSourceProgressScreen(
     onCancel: () -> Unit,
     onOpenManage: () -> Unit,
     onRepair: (String) -> Unit = {},
+    onRepairAll: () -> Unit = {},
 ) {
     LegadoComposeTheme {
         val palette = rememberAppManagementPalette()
@@ -212,6 +213,20 @@ fun CheckSourceProgressScreen(
                                     color = palette.settings.secondaryText,
                                     fontSize = 13.sp,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+                            // 一次挂多个源时，逐条点修复太累，这里直接开一批
+                            if (stats.failed >= 2) {
+                                LegadoMiuixActionButton(
+                                    text = stringResource(
+                                        R.string.check_source_repair_all,
+                                        stats.failed
+                                    ),
+                                    palette = palette.miuix,
+                                    onClick = onRepairAll,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
                                 )
                             }
                             LegadoMiuixActionButton(

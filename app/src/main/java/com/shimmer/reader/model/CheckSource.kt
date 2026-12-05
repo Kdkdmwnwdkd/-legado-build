@@ -42,6 +42,24 @@ object CheckSource {
         }
     }
 
+    /**
+     * 修复落库后的单源复检。
+     *
+     * 只更新这一条结论，不重开整轮：用户可能在进度页上还留着上一整批的结果，
+     * 为了确认一个源把整页清空重跑，代价太大。
+     */
+    fun recheck(context: Context, origin: String) {
+        if (origin.isBlank()) return
+        IntentData.put("checkSourceRecheckOrigin", origin)
+        // 复检是附带的确认，起不来就算了：后台启动服务的限制、进程正在退出都可能抛异常，
+        // 不该因为一次复检把已经成功的落库变成崩溃
+        runCatching {
+            context.startService<CheckSourceService> {
+                action = IntentAction.checkSourceRecheck
+            }
+        }
+    }
+
     fun resume(context: Context) {
         context.startService<CheckSourceService> {
             action = IntentAction.resume

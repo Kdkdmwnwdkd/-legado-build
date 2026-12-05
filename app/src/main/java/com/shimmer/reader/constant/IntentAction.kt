@@ -9,6 +9,7 @@ object IntentAction {
     const val stopReason = "stopReason"
     const val stopReasonBookSwitch = "bookSwitch"
     const val resume = "resume"
+    const val checkSourceRecheck = "checkSourceRecheck"
     const val pause = "pause"
     const val addTimer = "addTimer"
     const val setTimer = "setTimer"

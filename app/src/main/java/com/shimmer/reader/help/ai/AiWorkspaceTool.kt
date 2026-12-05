@@ -2,6 +2,7 @@ package com.shimmer.reader.help.ai
 
 import com.shimmer.reader.data.appDb
 import com.shimmer.reader.data.entities.BookSource
+import com.shimmer.reader.model.CheckSource
 import com.shimmer.reader.model.Debug
 import com.shimmer.reader.utils.GSON
 import com.shimmer.reader.utils.fromJsonObject
@@ -42,6 +43,7 @@ object AiWorkspaceTool {
     private const val TOOL_CREATE_BOOK_SOURCE_FILE = "workspace_create_book_source_file"
     private const val TOOL_DEBUG_BOOK_SOURCE = "workspace_debug_book_source"
     private const val TOOL_APPLY_BOOK_SOURCE = "workspace_apply_book_source"
+    private const val TOOL_SKIP_REPAIR_SOURCE = "workspace_skip_repair_source"
 
     private const val DEFAULT_SESSION_ID = "global"
     private const val MAX_FILE_BYTES = 1_048_576L
@@ -104,7 +106,8 @@ object AiWorkspaceTool {
             AiResolvedTool(TOOL_IMPORT_BOOK_SOURCE, importBookSourceDefinition()) { args -> importBookSource(args) },
             AiResolvedTool(TOOL_CREATE_BOOK_SOURCE_FILE, createBookSourceFileDefinition()) { args -> createBookSourceFile(args) },
             AiResolvedTool(TOOL_DEBUG_BOOK_SOURCE, debugBookSourceDefinition()) { args -> debugBookSource(args) },
-            AiResolvedTool(TOOL_APPLY_BOOK_SOURCE, applyBookSourceDefinition()) { args -> applyBookSource(args) }
+            AiResolvedTool(TOOL_APPLY_BOOK_SOURCE, applyBookSourceDefinition()) { args -> applyBookSource(args) },
+            AiResolvedTool(TOOL_SKIP_REPAIR_SOURCE, skipRepairSourceDefinition()) { args -> skipRepairSource(args) }
         )
     }
 
@@ -806,6 +809,11 @@ object AiWorkspaceTool {
         appDb.bookSourceDao.insert(source)
         // 内存里那条「搜索失效」还留着的话，回到列表照样挂红标，用户以为没修好
         Debug.clearSourceMessage(source.bookSourceUrl)
+        // 落库后立刻复检一次：用户切回校验列表时，这一条已经是新的结论，
+        // 不用再手动点一遍。失败时它会重新标红并写明原因，等于一次真实验收。
+        CheckSource.recheck(appCtx, source.bookSourceUrl)
+        // 批量修复接力：把下一个源直接放进返回值，模型不用记住队列，也不会串台。
+        val next = AiSourceRepairQueue.advance(source.bookSourceUrl)
         return ok()
             .put("sessionId", sessionId)
             .put("path", args.optString("path"))
@@ -815,7 +823,38 @@ object AiWorkspaceTool {
             .put("verified", verified)
             .put("clearedInvalidGroups", wasInvalid)
             .put("databaseBackupPath", backupPath ?: JSONObject.NULL)
+            .apply {
+                if (next != null) {
+                    put("nextRepairSource", next.toJson())
+                    put("remainingRepairs", AiSourceRepairQueue.remaining())
+                }
+            }
             .toString()
+    }
+
+    /**
+     * 批量修复里放弃当前源，取下一个。
+     *
+     * 没有这个出口的话，模型一旦判断某个源修不好（站点没了、要登录），
+     * 队列就卡在这里，剩下十几个源永远不会被处理。
+     */
+    private fun skipRepairSource(args: JSONObject?): String {
+        val next = AiSourceRepairQueue.advanceAny()
+            ?: return ok()
+                .put("remainingRepairs", 0)
+                .put("message", "队列已空，批量修复结束")
+                .toString()
+        return ok()
+            .put("nextRepairSource", next.toJson())
+            .put("remainingRepairs", AiSourceRepairQueue.remaining())
+            .toString()
+    }
+
+    private fun AiSourceRepairQueue.Pending.toJson(): JSONObject {
+        return JSONObject()
+            .put("name", name)
+            .put("url", url)
+            .put("failure", failure)
     }
 
     private fun sessionId(args: JSONObject?): String {
@@ -1645,6 +1684,15 @@ object AiWorkspaceTool {
             .put("sessionId", stringProp("Optional workspace session id."))
             .put("path", stringProp("Workspace source JSON path."))
             .put("force", booleanProp("Skip the debug-verification gate. Default false."))
+    )
+
+    private fun skipRepairSourceDefinition() = functionDef(
+        TOOL_SKIP_REPAIR_SOURCE,
+        "Give up on the current book source in a batch repair and get the next one. " +
+                "Use only when the source is proven unfixable (site gone, login required, empty shell); " +
+                "the result contains nextRepairSource, or remainingRepairs=0 when the batch is done.",
+        JSONObject()
+            .put("sessionId", stringProp("Optional workspace session id."))
     )
 
     private fun functionDef(name: String, description: String, properties: JSONObject): JSONObject {

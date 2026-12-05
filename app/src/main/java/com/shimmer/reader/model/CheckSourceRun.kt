@@ -107,6 +107,13 @@ object CheckSourceRunStore {
         )
     }
 
+    /**
+     * 更新某一条的结论。
+     *
+     * 这里**不**检查整轮是否还在跑：修复落库后的单源复检发生在整轮已经结束之后，
+     * 如果按整轮状态拦截，用户回到进度页看到的还是那条旧的红字。
+     * 所有调用方都只在检查流程里更新自己负责的那一条，不会误改别人的结论。
+     */
     @Synchronized
     fun markRunning(origin: String, name: String, type: Int) {
         updateItem(origin) {
@@ -187,9 +194,11 @@ object CheckSourceRunStore {
         mutableState.value = CheckRun()
     }
 
-    private inline fun updateItem(origin: String, transform: (CheckItem) -> CheckItem) {
+    private inline fun updateItem(
+        origin: String,
+        transform: (CheckItem) -> CheckItem
+    ) {
         val current = mutableState.value
-        if (current.status != CheckRunStatus.RUNNING) return
         val index = current.items.indexOfFirst { it.origin == origin }
         if (index < 0) return
         val old = current.items[index]
