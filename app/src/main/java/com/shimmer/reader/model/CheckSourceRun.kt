@@ -92,6 +92,7 @@ object CheckSourceRunStore {
 
     @Synchronized
     fun begin(sources: List<BookSourcePart>) {
+        recheckingOrigins.clear()
         mutableState.value = CheckRun(
             status = CheckRunStatus.RUNNING,
             startedAt = System.currentTimeMillis(),
@@ -108,12 +109,25 @@ object CheckSourceRunStore {
     }
 
     /**
-     * 更新某一条的结论。
+     * 正在复检的源。
      *
-     * 这里**不**检查整轮是否还在跑：修复落库后的单源复检发生在整轮已经结束之后，
-     * 如果按整轮状态拦截，用户回到进度页看到的还是那条旧的红字。
-     * 所有调用方都只在检查流程里更新自己负责的那一条，不会误改别人的结论。
+     * 整轮结束后，默认不再接受单条更新——线程池里迟到的回调会把已经收尾的结论改回去。
+     * 但「修复后复检」是用户在整轮结束之后主动发起的，必须能写进列表。
+     * 用这个集合把两者分开：只有明确开始复检的那一条才允许越过整轮状态。
      */
+    private val recheckingOrigins = mutableSetOf<String>()
+
+    /** 开始对某一条做修复后复检，允许它在一轮结束后继续更新。 */
+    @Synchronized
+    fun beginRecheck(origin: String) {
+        recheckingOrigins += origin
+    }
+
+    @Synchronized
+    fun endRecheck(origin: String) {
+        recheckingOrigins -= origin
+    }
+
     @Synchronized
     fun markRunning(origin: String, name: String, type: Int) {
         updateItem(origin) {
@@ -191,6 +205,7 @@ object CheckSourceRunStore {
 
     @Synchronized
     fun reset() {
+        recheckingOrigins.clear()
         mutableState.value = CheckRun()
     }
 
@@ -199,6 +214,8 @@ object CheckSourceRunStore {
         transform: (CheckItem) -> CheckItem
     ) {
         val current = mutableState.value
+        // 整轮已结束、且这一条不是正在复检：说明是迟到回调，丢掉
+        if (current.status != CheckRunStatus.RUNNING && origin !in recheckingOrigins) return
         val index = current.items.indexOfFirst { it.origin == origin }
         if (index < 0) return
         val old = current.items[index]

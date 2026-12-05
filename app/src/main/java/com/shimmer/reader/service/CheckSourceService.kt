@@ -232,7 +232,14 @@ class CheckSourceService : BaseService() {
             finishCount = 0
             notificationMsg = getString(R.string.progress_show, source.bookSourceName, 0, 1)
             upNotification()
-            checkSource(source)
+            // 整轮可能已经结束，先给这一条开口，复检结果才写得进去；
+            // 其他条目仍受「结束后不接受更新」保护，迟到回调改不了结论。
+            CheckSourceRunStore.beginRecheck(origin)
+            try {
+                checkSource(source)
+            } finally {
+                CheckSourceRunStore.endRecheck(origin)
+            }
             appDb.bookSourceDao.update(source)
             finishCount = 1
             upNotification()
