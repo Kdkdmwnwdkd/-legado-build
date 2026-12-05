@@ -76,6 +76,12 @@ class CheckSourceService : BaseService() {
     private var originSize = 0
     private var finishCount = 0
 
+    /** 修复后的单源复检，与整轮校验互斥。 */
+    private var recheckJob: Job? = null
+
+    /** 复检是一次附带的确认，不该弹「校验完成」的总结，也不该发整轮完成事件。 */
+    private var silentRecheck = false
+
     /** 本轮校验的收尾统计，只用于结束后的提示，不参与判定。 */
     private val summary = CheckSourceSummary()
 
@@ -111,6 +117,10 @@ class CheckSourceService : BaseService() {
                 check(it)
             }
 
+            IntentAction.checkSourceRecheck -> IntentData.get<String>("checkSourceRecheckOrigin")?.let {
+                recheckOne(it)
+            }
+
             IntentAction.resume -> upNotification()
             IntentAction.stop -> stopSelf()
         }
@@ -129,7 +139,10 @@ class CheckSourceService : BaseService() {
         } else {
             notificationManager.cancel(NotificationId.CheckSourceService)
         }
-        postEvent(EventBus.CHECK_SOURCE_DONE, resultText())
+        // 复检不算一轮校验，别让订阅方收到「校验完成」的提示
+        if (!silentRecheck) {
+            postEvent(EventBus.CHECK_SOURCE_DONE, resultText())
+        }
     }
 
     private fun check(ids: List<String>) {
@@ -137,6 +150,7 @@ class CheckSourceService : BaseService() {
             toastOnUi(R.string.toast_source_checking)
             return
         }
+        silentRecheck = false
         Debug.clearCheckingCache()
         checkJob = lifecycleScope.launch(searchCoroutine) {
             // 进度页要在第一个源开跑之前就把整批列出来，所以先取一遍轻量的
@@ -192,6 +206,44 @@ class CheckSourceService : BaseService() {
                 )
                 stopSelf()
             }.collect()
+        }
+    }
+
+    /**
+     * 修复落库后的单源复检。
+     *
+     * 用户刚在 AI 那边改完一个源，回到校验列表时希望那一条已经是新结论，
+     * 而不是还挂着旧的红字等他手动再点一次。这里就地重查并更新这一条，
+     * 不重开整轮，也不动其他源的结果。
+     *
+     * 复检是附带确认：不弹「校验完成」的总结，也不发整轮完成事件。
+     */
+    private fun recheckOne(origin: String) {
+        // 整轮校验或另一个复检正在跑：Debug 是全局单例，同时跑会互相踩，直接跳过。
+        if (checkJob?.isActive == true || recheckJob?.isActive == true) return
+        silentRecheck = true
+        recheckJob = lifecycleScope.launch(searchCoroutine) {
+            val source = appDb.bookSourceDao.getBookSource(origin) ?: run {
+                stopSelf()
+                return@launch
+            }
+            Debug.clearCheckingCache()
+            originSize = 1
+            finishCount = 0
+            notificationMsg = getString(R.string.progress_show, source.bookSourceName, 0, 1)
+            upNotification()
+            // 整轮可能已经结束，先给这一条开口，复检结果才写得进去；
+            // 其他条目仍受「结束后不接受更新」保护，迟到回调改不了结论。
+            CheckSourceRunStore.beginRecheck(origin)
+            try {
+                checkSource(source)
+            } finally {
+                CheckSourceRunStore.endRecheck(origin)
+            }
+            appDb.bookSourceDao.update(source)
+            finishCount = 1
+            upNotification()
+            stopSelf()
         }
     }
 

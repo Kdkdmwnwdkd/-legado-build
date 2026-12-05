@@ -910,6 +910,7 @@
     <string name="ai_chat_thinking">正在思考…</string>
     <string name="ai_repair_source">AI 修复</string>
     <string name="ai_repair_confirm">把这个书源交给 AI 修复？\n\n它会自己抓搜索页、改规则、调试，跑通了才保存；过程中会消耗模型调用额度。</string>
+    <string name="ai_repair_all_confirm">把 %1$d 个校验失败的源交给 AI 逐个修复？\n\n会在一个新会话里按顺序处理，修完一个自动继续下一个，每个源都要跑通调试才会保存。过程中会消耗较多模型调用额度。</string>
     <string name="check_source_item_repair_hint">点按交给 AI 修复</string>
     <string name="ai_read_clear_history">清空本书历史</string>
     <string name="ai_read_history_empty">本书暂无问 AI 历史。</string>
@@ -1534,6 +1535,7 @@
     <string name="check_source_progress_elapsed">用时 %1$s</string>
     <string name="check_source_progress_empty">没有可显示的条目</string>
     <string name="check_source_progress_auto_disabled">其中 %1$d 个源校验失败，已自动关闭</string>
+    <string name="check_source_repair_all">批量修复 %1$d 个失败源</string>
     <string name="check_source_progress_back_to_manage">返回书源管理</string>
     <string name="check_source_stat_passed">通过</string>
     <string name="check_source_stat_failed">失败</string>

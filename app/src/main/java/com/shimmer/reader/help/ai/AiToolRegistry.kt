@@ -471,6 +471,7 @@ object AiToolRegistry {
         "workspace_diff_file",
         "workspace_debug_book_source",
         "workspace_apply_book_source",
+        "workspace_skip_repair_source",
         "fetch_source_html"
     )
 

@@ -16,6 +16,7 @@ import com.shimmer.reader.data.appDb
 import com.shimmer.reader.help.ai.AiSourceRepair
 import com.shimmer.reader.lib.dialogs.alert
 import com.shimmer.reader.model.CheckSource
+import com.shimmer.reader.model.CheckItemStatus
 import com.shimmer.reader.model.CheckRunStatus
 import com.shimmer.reader.model.CheckSourceRunStore
 import com.shimmer.reader.ui.book.character.SimpleViewBinding
@@ -55,7 +56,8 @@ class CheckSourceProgressActivity : BaseActivity<ViewBinding>(
                 onBack = ::finish,
                 onCancel = { CheckSource.stop(this) },
                 onOpenManage = ::openManage,
-                onRepair = ::confirmRepair
+                onRepair = ::confirmRepair,
+                onRepairAll = ::confirmRepairAll
             )
         }
         // 校验要跑十几分钟，中途息屏会让后台任务被判成空闲，跑完之前先亮着
@@ -93,6 +95,34 @@ class CheckSourceProgressActivity : BaseActivity<ViewBinding>(
                 ) {
                     okButton {
                         AiSourceRepair.launch(this@CheckSourceProgressActivity, source, reason)
+                    }
+                    cancelButton()
+                }
+            }
+        }
+    }
+
+    /**
+     * 批量修复：这一轮挂掉的源一起排队。
+     *
+     * 只把失败项交给 AI，已通过的不重复跑——重跑既费额度，也可能把刚通过的源再折腾一遍。
+     */
+    private fun confirmRepairAll() {
+        val failed = CheckSourceRunStore.state.value.items
+            .filter { it.status == CheckItemStatus.FAILED }
+        if (failed.isEmpty()) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            val targets = failed.mapNotNull { item ->
+                appDb.bookSourceDao.getBookSource(item.origin)?.let { it to item.reason }
+            }
+            withContext(Dispatchers.Main) {
+                if (targets.isEmpty()) return@withContext
+                alert(
+                    title = getString(R.string.ai_repair_source),
+                    message = getString(R.string.ai_repair_all_confirm, targets.size)
+                ) {
+                    okButton {
+                        AiSourceRepair.launchBatch(this@CheckSourceProgressActivity, targets)
                     }
                     cancelButton()
                 }
