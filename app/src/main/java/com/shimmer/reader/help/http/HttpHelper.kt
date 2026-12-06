@@ -12,6 +12,7 @@ import com.shimmer.reader.help.http.dns.withDnsScope
 import com.shimmer.reader.help.http.dns.withoutCronet
 import com.shimmer.reader.model.ReadManga
 import com.shimmer.reader.utils.NetworkUtils
+import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -94,6 +95,9 @@ private fun buildBaseHttpClient(insecureTls: Boolean): OkHttpClient {
         .writeTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS)
+        // 默认池只有 5 个空闲连接，多源并发搜索/换源时经常排队等连接。
+        // 书源站点大多走同一个 CDN，放宽到 10 个空闲连接、保持 5 分钟。
+        .connectionPool(ConnectionPool(10, 5L, TimeUnit.MINUTES))
         //.cookieJar(cookieJar = cookieJar)
         .retryOnConnectionFailure(true)
         .connectionSpecs(specs)
