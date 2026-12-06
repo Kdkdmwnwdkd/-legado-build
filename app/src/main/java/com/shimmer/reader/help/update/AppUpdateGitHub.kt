@@ -5,7 +5,7 @@ import com.shimmer.reader.constant.AppConst
 import com.shimmer.reader.exception.NoStackTraceException
 import com.shimmer.reader.help.coroutine.Coroutine
 import com.shimmer.reader.help.http.newCallResponse
-import com.shimmer.reader.help.http.okHttpClient
+import com.shimmer.reader.help.http.secureHttpClient
 import com.shimmer.reader.help.http.text
 import com.shimmer.reader.utils.GSON
 import com.shimmer.reader.utils.fromJsonArray
@@ -43,7 +43,7 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
     }
 
     private suspend fun loadReleases(url: String): List<GithubRelease> {
-        val res = okHttpClient.newCallResponse {
+        val res = secureHttpClient.newCallResponse {
             url(url)
         }
         if (!res.isSuccessful) {

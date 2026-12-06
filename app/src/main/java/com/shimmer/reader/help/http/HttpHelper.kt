@@ -30,17 +30,30 @@ private val proxyClientCache = object : LinkedHashMap<ProxyClientKey, OkHttpClie
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ProxyClientKey, OkHttpClient>?): Boolean = size > 32
 }
 private val scopedClients = ConcurrentHashMap<DnsScope, OkHttpClient>()
+private val secureScopedClients = ConcurrentHashMap<DnsScope, OkHttpClient>()
 
 val okHttpClient: OkHttpClient get() = getHttpClient(DnsScope.OTHER)
 val readingHttpClient: OkHttpClient get() = getHttpClient(DnsScope.READING)
 val imageHttpClient: OkHttpClient get() = getHttpClient(DnsScope.IMAGE)
-val aiHttpClient: OkHttpClient get() = getHttpClient(DnsScope.AI)
 val mediaHttpClient: OkHttpClient get() = getHttpClient(DnsScope.MEDIA)
 val syncHttpClient: OkHttpClient get() = getHttpClient(DnsScope.SYNC)
 val importHttpClient: OkHttpClient get() = getHttpClient(DnsScope.IMPORT)
 
+/**
+ * 严格校验服务端证书的客户端。AI 请求带着用户的 API Key，更新请求要下载并安装 APK，
+ * 这两条通道不能跟着书源一起放开证书校验，否则公共 Wi-Fi 上可以被中间人直接拿走。
+ */
+val secureHttpClient: OkHttpClient get() = getSecureHttpClient(DnsScope.OTHER)
+
+/** AI 请求一律走严格校验，默认服务商都是正规 CA 证书。 */
+val aiHttpClient: OkHttpClient get() = getSecureHttpClient(DnsScope.AI)
+
 fun getHttpClient(scope: DnsScope): OkHttpClient = scopedClients.getOrPut(scope) {
     baseHttpClient.newBuilder().withDnsScope(scope).build()
+}
+
+fun getSecureHttpClient(scope: DnsScope): OkHttpClient = secureScopedClients.getOrPut(scope) {
+    secureBaseHttpClient.newBuilder().withDnsScope(scope).build()
 }
 
 val cookieJar by lazy {
@@ -65,7 +78,11 @@ val cookieJar by lazy {
     }
 }
 
-private val baseHttpClient: OkHttpClient by lazy {
+private val baseHttpClient: OkHttpClient by lazy { buildBaseHttpClient(insecureTls = true) }
+
+private val secureBaseHttpClient: OkHttpClient by lazy { buildBaseHttpClient(insecureTls = false) }
+
+private fun buildBaseHttpClient(insecureTls: Boolean): OkHttpClient {
     val specs = arrayListOf(
         ConnectionSpec.MODERN_TLS,
         ConnectionSpec.COMPATIBLE_TLS,
@@ -78,9 +95,7 @@ private val baseHttpClient: OkHttpClient by lazy {
         .readTimeout(60, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS)
         //.cookieJar(cookieJar = cookieJar)
-        .sslSocketFactory(SSLHelper.unsafeSSLSocketFactory, SSLHelper.unsafeTrustManager)
         .retryOnConnectionFailure(true)
-        .hostnameVerifier(SSLHelper.unsafeHostnameVerifier)
         .connectionSpecs(specs)
         .followRedirects(true)
         .followSslRedirects(true)
@@ -115,6 +130,11 @@ private val baseHttpClient: OkHttpClient by lazy {
             }
             networkResponse
         }
+    if (insecureTls) {
+        // 书源站点大量使用自签或过期证书，只能放行；敏感通道走 secureBaseHttpClient。
+        builder.sslSocketFactory(SSLHelper.unsafeSSLSocketFactory, SSLHelper.unsafeTrustManager)
+            .hostnameVerifier(SSLHelper.unsafeHostnameVerifier)
+    }
     builder.dns(AppDns.resolver(DnsScope.OTHER))
     if (AppConfig.isCronet) {
         if (Cronet.loader?.install() == true) {
