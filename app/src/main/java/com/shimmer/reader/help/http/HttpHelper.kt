@@ -144,7 +144,7 @@ private fun buildBaseHttpClient(insecureTls: Boolean): OkHttpClient {
         }
     }
     builder.addInterceptor(DecompressInterceptor)
-    builder.build().apply {
+    return builder.build().apply {
         val okHttpName =
             OkHttpClient::class.java.name.removePrefix("okhttp3.").removeSuffix("Client")
         val executor = dispatcher.executorService as ThreadPoolExecutor
