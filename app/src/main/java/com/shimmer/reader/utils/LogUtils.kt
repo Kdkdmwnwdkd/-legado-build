@@ -53,8 +53,10 @@ object LogUtils {
         Logger.getLogger("Legado")
     }
 
+    @Volatile
     private var fileHandler: FileHandler? = null
 
+    @Synchronized
     private fun ensureFileHandler(context: Context) {
         if (fileHandler != null) return
         fileHandler = createFileHandler(context)?.also {
@@ -75,7 +77,8 @@ object LogUtils {
                 }
             }
             val date = getCurrentDateStr(TIME_PATTERN).replace(" ", "_").replace(":", "-")
-            val logPath = FileUtils.getPath(root = logFolder, "appLog-$date.txt")
+            // %g 是 FileHandler 的滚动序号占位符，配合 AsyncFileHandler 的 5MB 上限使用
+            val logPath = FileUtils.getPath(root = logFolder, "appLog-$date.%g.txt")
             return AsyncFileHandler(logPath).apply {
                 formatter = object : java.util.logging.Formatter() {
                     override fun format(record: LogRecord): String {
