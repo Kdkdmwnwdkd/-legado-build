@@ -61,7 +61,7 @@ data class AppReleaseInfo(
         get() = isPrimaryAbiOf(Build.SUPPORTED_ABIS.orEmpty())
 
     /** 抽出来是为了能在 JVM 单测里验证（单测中 Build.SUPPORTED_ABIS 为 null） */
-    fun isPrimaryAbiOf(deviceAbis: Array<String>): Boolean {
+    fun isPrimaryAbiOf(deviceAbis: Array<out String>): Boolean {
         val assetAbi = abi ?: return false
         val primary = deviceAbis.firstOrNull() ?: return false
         return primary.equals(assetAbi, ignoreCase = true)
