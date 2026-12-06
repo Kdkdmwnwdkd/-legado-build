@@ -1,6 +1,7 @@
 package com.shimmer.reader.help.update
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -58,5 +59,23 @@ class AppReleaseInfoParseTest {
     fun `资产名里的版本号能被独立解析`() {
         assertEquals(29902426L, AppUpdate.versionCodeFromFileName("shimmer_3.26.11082146_29902426.apk"))
         assertEquals(0L, AppUpdate.versionCodeFromFileName("app-app-release.apk"))
+    }
+
+    @Test
+    fun `同版本优先选设备主 ABI 的包`() {
+        val arm64 = asset("shimmer-arm64-v8a_app_3.26.12051330_29940810.apk")
+        val v7a = asset("shimmer-armeabi-v7a_app_3.26.12051330_29940810.apk")
+        val deviceAbis = arrayOf("arm64-v8a", "armeabi-v7a", "armeabi")
+
+        assertTrue(arm64.isPrimaryAbiOf(deviceAbis))
+        assertFalse(v7a.isPrimaryAbiOf(deviceAbis))
+
+        // 排序：版本号 -> 主 ABI -> 时间，arm64 必须排在前面
+        val picked = listOf(v7a, arm64).sortedWith(
+            compareByDescending<AppReleaseInfo> { it.versionCode }
+                .thenByDescending { it.isPrimaryAbiOf(deviceAbis) }
+                .thenByDescending { it.createdAt }
+        ).first()
+        assertEquals("arm64-v8a", picked.abi)
     }
 }

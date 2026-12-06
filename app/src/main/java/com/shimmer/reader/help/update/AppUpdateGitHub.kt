@@ -10,6 +10,7 @@ import com.shimmer.reader.help.http.text
 import com.shimmer.reader.utils.GSON
 import com.shimmer.reader.utils.fromJsonArray
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.withTimeout
 
 @Keep
 @Suppress("unused")
@@ -19,16 +20,31 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
     private const val RELEASES_URL =
         "https://api.github.com/repos/Kdkdmwnwdkd/-legado-build/releases?per_page=10"
 
+    /** 单次尝试（镜像或直连）的上限，两次合计仍小于 check() 的总超时 */
+    private const val ATTEMPT_TIMEOUT_MS = 6000L
+
     private val checkVariant: AppVariant
         get() = AppVariant.OFFICIAL
 
     private suspend fun getLatestRelease(): List<AppReleaseInfo> {
         // 默认走加速镜像，镜像挂掉或返回的不是 JSON 时自动回退直连，
         // 保证「检查更新」不会因为一个第三方服务失效就彻底不可用。
+        // 两次尝试各自限时，否则镜像一直挂着会把整个检查的超时吃满，直连根本没机会跑。
         val proxied = AppUpdateConfig.applyGithubProxy(RELEASES_URL)
-        val raw = runCatching { loadReleases(proxied) }.getOrElse { proxyError ->
-            if (proxied == RELEASES_URL) throw proxyError
-            runCatching { loadReleases(RELEASES_URL) }.getOrElse { throw proxyError }
+        val raw = if (proxied == RELEASES_URL) {
+            withTimeout(ATTEMPT_TIMEOUT_MS) { loadReleases(RELEASES_URL) }
+        } else {
+            runCatching { withTimeout(ATTEMPT_TIMEOUT_MS) { loadReleases(proxied) } }
+                .getOrElse { proxyError ->
+                    runCatching { withTimeout(ATTEMPT_TIMEOUT_MS) { loadReleases(RELEASES_URL) } }
+                        .getOrElse { directError ->
+                            // 以前这里抛的是镜像的异常，用户看到「出错(503)」，
+                            // 实际是直连被墙，看不出到底哪条路出了问题。
+                            val proxyReason = proxyError.message ?: proxyError.javaClass.simpleName
+                            val directReason = directError.message ?: directError.javaClass.simpleName
+                            throw NoStackTraceException("获取新版本出错：镜像 $proxyReason；直连 $directReason")
+                        }
+                }
         }
         return raw
             // 本仓库同时发正式版和 nightly（prerelease），两种都要能被识别，
@@ -38,6 +54,9 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
             .filter { it.versionCode > 0L || it.versionName.isNotBlank() }
             .sortedWith(
                 compareByDescending<AppReleaseInfo> { it.versionCode }
+                    // 同版本的 arm64/v7a 包时间戳一样，甚至可能差几秒，
+                    // ABI 必须排在时间前面，否则仍可能选到 v7a 包
+                    .thenByDescending { it.matchesPrimaryAbi }
                     .thenByDescending { it.createdAt }
             )
     }
@@ -64,7 +83,7 @@ object AppUpdateGitHub : AppUpdate.AppUpdateInterface {
     ): Coroutine<AppUpdate.UpdateInfo> {
         return Coroutine.async(scope) {
             checkNow()
-        }.timeout(10000)
+        }.timeout(15000)
     }
 
     suspend fun checkNow(): AppUpdate.UpdateInfo {

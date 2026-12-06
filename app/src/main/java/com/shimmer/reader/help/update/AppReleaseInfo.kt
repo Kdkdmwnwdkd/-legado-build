@@ -48,7 +48,23 @@ data class AppReleaseInfo(
 
     fun supportsDeviceAbi(): Boolean {
         val assetAbi = abi ?: return true
-        return Build.SUPPORTED_ABIS.any { it.equals(assetAbi, ignoreCase = true) }
+        // JVM 单测里 Build.SUPPORTED_ABIS 是 null，orEmpty 避免 NPE
+        return Build.SUPPORTED_ABIS.orEmpty().any { it.equals(assetAbi, ignoreCase = true) }
+    }
+
+    /**
+     * 同一个版本会同时发 arm64-v8a 和 armeabi-v7a 两个包，GitHub 返回的 created_at 完全相同，
+     * 只按版本号和时间排序时顺序取决于接口返回顺序，arm64 设备可能拿到 v7a 包。
+     * 用它作为排序的次级键，让与设备首选 ABI 一致的那个排在前面。
+     */
+    val matchesPrimaryAbi: Boolean
+        get() = isPrimaryAbiOf(Build.SUPPORTED_ABIS.orEmpty())
+
+    /** 抽出来是为了能在 JVM 单测里验证（单测中 Build.SUPPORTED_ABIS 为 null） */
+    fun isPrimaryAbiOf(deviceAbis: Array<String>): Boolean {
+        val assetAbi = abi ?: return false
+        val primary = deviceAbis.firstOrNull() ?: return false
+        return primary.equals(assetAbi, ignoreCase = true)
     }
 }
 
