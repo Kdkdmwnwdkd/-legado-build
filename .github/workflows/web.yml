@@ -14,6 +14,10 @@ on:
 env:
   UPSTREAM_REPOSITORY: Kdkdmwnwdkd/-legado-build
 
+# git-auto-commit 需要往 main 回写构建产物，默认只读令牌会 403
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Web / build

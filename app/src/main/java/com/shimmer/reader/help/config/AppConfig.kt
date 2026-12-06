@@ -1398,7 +1398,7 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
         get() = getSecretString(PreferKey.aiTavilyApiKey).orEmpty()
         set(value) {
             val key = value.trim()
-            putSecretString(PreferKey.aiTavilyApiKey, key.ifBlank { null })
+            putSecretString(PreferKey.aiTavilyApiKey, if (key.isEmpty()) null else key)
         }
 
     var aiTavilyBaseUrl: String
