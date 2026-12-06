@@ -1,5 +1,6 @@
 package com.shimmer.reader.help.config
 
+import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import com.shimmer.reader.BuildConfig
@@ -1048,13 +1049,15 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
 
     var aiImageProviderList: List<AiImageProviderConfig>
         get() = normalizeAiImageProviders(
-            GSON.fromJsonArray<AiImageProviderConfig>(appCtx.getPrefString(PreferKey.aiImageProviderList))
+            GSON.fromJsonArray<AiImageProviderConfig>(getSecretString(PreferKey.aiImageProviderList))
                 .getOrDefault(emptyList())
         )
         set(value) {
             val providers = normalizeAiImageProviders(value)
-            if (providers.isEmpty()) appCtx.removePref(PreferKey.aiImageProviderList)
-            else appCtx.putPrefString(PreferKey.aiImageProviderList, GSON.toJson(providers))
+            putSecretString(
+                PreferKey.aiImageProviderList,
+                if (providers.isEmpty()) null else GSON.toJson(providers)
+            )
             syncAiImageState(providers)
         }
 
@@ -1392,11 +1395,10 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
         set(value) = appCtx.putPrefInt(PreferKey.aiAgentToolRetryBackoffMillis, value.coerceIn(0, 5_000))
 
     var aiTavilyApiKey: String
-        get() = appCtx.getPrefString(PreferKey.aiTavilyApiKey).orEmpty()
+        get() = getSecretString(PreferKey.aiTavilyApiKey).orEmpty()
         set(value) {
             val key = value.trim()
-            if (key.isBlank()) appCtx.removePref(PreferKey.aiTavilyApiKey)
-            else appCtx.putPrefString(PreferKey.aiTavilyApiKey, key)
+            putSecretString(PreferKey.aiTavilyApiKey, key.ifBlank { null })
         }
 
     var aiTavilyBaseUrl: String
@@ -1422,10 +1424,55 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     val aiEnabledSkills: List<AiSkillConfig>
         get() = aiSkillList.filter { it.enabled }
 
+    private const val SECRET_PREFS_NAME = "ai_secrets"
+
+    /**
+     * 带 API Key 的配置单独存在 ai_secrets 这个 prefs 文件里。
+     * 备份规则会排除它，避免密钥跟着系统云备份上传到 Google。
+     */
+    private val secretPrefs by lazy {
+        appCtx.getSharedPreferences(SECRET_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private fun getSecretString(key: String): String? {
+        secretPrefs.getString(key, null)?.let { return it }
+        // 旧版本把密钥存在默认 prefs 里，第一次读到就搬到独立文件，并从原处删掉
+        val legacy = appCtx.getPrefString(key) ?: return null
+        secretPrefs.edit().putString(key, legacy).apply()
+        appCtx.removePref(key)
+        return legacy
+    }
+
+    private fun putSecretString(key: String, value: String?) {
+        secretPrefs.edit().apply {
+            if (value == null) remove(key) else putString(key, value)
+        }.apply()
+        appCtx.removePref(key)
+    }
+
+    /**
+     * 恢复备份后调用。旧备份里的密钥还留在默认 prefs 里，
+     * 不搬走的话下一次云备份又会把它们带出去。
+     */
+    fun migrateSecretsToPrivatePrefs() {
+        listOf(
+            PreferKey.aiProviderList,
+            PreferKey.aiImageProviderList,
+            PreferKey.aiMcpServerList,
+            PreferKey.aiTavilyApiKey
+        ).forEach { key ->
+            val legacy = appCtx.getPrefString(key) ?: return@forEach
+            if (secretPrefs.getString(key, null).isNullOrBlank()) {
+                secretPrefs.edit().putString(key, legacy).apply()
+            }
+            appCtx.removePref(key)
+        }
+    }
+
     private fun readAiProviders(): List<AiProviderConfig> {
         migrateLegacyAiConfigIfNeeded()
         return normalizeAiProviders(
-            GSON.fromJsonArray<AiProviderConfig>(appCtx.getPrefString(PreferKey.aiProviderList))
+            GSON.fromJsonArray<AiProviderConfig>(getSecretString(PreferKey.aiProviderList))
                 .getOrDefault(emptyList())
         )
     }
@@ -1477,11 +1524,10 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     }
 
     private fun persistAiProviders(providers: List<AiProviderConfig>) {
-        if (providers.isEmpty()) {
-            appCtx.removePref(PreferKey.aiProviderList)
-        } else {
-            appCtx.putPrefString(PreferKey.aiProviderList, GSON.toJson(providers))
-        }
+        putSecretString(
+            PreferKey.aiProviderList,
+            if (providers.isEmpty()) null else GSON.toJson(providers)
+        )
     }
 
     private fun persistAiModels(models: List<AiModelConfig>) {
@@ -1537,7 +1583,7 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
 
     private fun readAiMcpServers(): List<AiMcpServerConfig> {
         return normalizeAiMcpServers(
-            GSON.fromJsonArray<AiMcpServerConfig>(appCtx.getPrefString(PreferKey.aiMcpServerList))
+            GSON.fromJsonArray<AiMcpServerConfig>(getSecretString(PreferKey.aiMcpServerList))
                 .getOrDefault(emptyList())
         )
     }
@@ -1562,11 +1608,10 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     }
 
     private fun persistAiMcpServers(servers: List<AiMcpServerConfig>) {
-        if (servers.isEmpty()) {
-            appCtx.removePref(PreferKey.aiMcpServerList)
-        } else {
-            appCtx.putPrefString(PreferKey.aiMcpServerList, GSON.toJson(servers))
-        }
+        putSecretString(
+            PreferKey.aiMcpServerList,
+            if (servers.isEmpty()) null else GSON.toJson(servers)
+        )
     }
 
     private fun readAiChatCompanions(): List<AiChatCompanionConfig> {
@@ -2028,7 +2073,9 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     }
 
     private fun migrateLegacyAiConfigIfNeeded() {
-        if (!appCtx.getPrefString(PreferKey.aiProviderList).isNullOrBlank()
+        // 新版 providers 存在 ai_secrets 里，不能再拿默认 prefs 判断，否则会把已迁移的配置当成空、
+        // 用旧版单 provider 字段再覆盖一遍。
+        if (!getSecretString(PreferKey.aiProviderList).isNullOrBlank()
             || !appCtx.getPrefString(PreferKey.aiModelConfigList).isNullOrBlank()
         ) {
             return

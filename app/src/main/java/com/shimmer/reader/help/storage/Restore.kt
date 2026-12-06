@@ -336,6 +336,8 @@ object Restore {
             edit.commit()
         }
         normalizeBackgroundPrefs()
+        // 恢复进来的密钥还在默认 prefs 里，搬到独立文件，避免下次云备份带出去
+        AppConfig.migrateSecretsToPrivatePrefs()
         // The restored preferences can point at a different font folder, and any cached
         // lookup from before the restore would now be answering for the wrong one.
         com.shimmer.reader.help.AppFont.invalidateFontList()

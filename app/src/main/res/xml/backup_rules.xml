@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="sharedpref" path="legado_relay_secret.xml" />
+    <!-- AI 服务商的 API Key 单独存在这里，不参与云备份与设备迁移 -->
+    <exclude domain="sharedpref" path="ai_secrets.xml" />
 </full-backup-content>
