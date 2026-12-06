@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.os.Build
+import android.os.StrictMode
 import android.util.Log
 import com.github.liuyueyi.quick.transfer.constants.TransType
 import com.jeremyliao.liveeventbus.LiveEventBus
@@ -93,13 +94,38 @@ class App : Application() {
         CrashHandler(this)
         if (isDebuggable) {
             ThreadUtils.setThreadAssertsDisabledForTesting(true)
+            // allowMainThreadQueries 把所有主线程查询都放行了，卡顿看不出源头。
+            // 这里只在 debug 包里打日志，不做崩溃，便于定位问题。
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy.Builder()
+                    .detectDiskReads()
+                    .detectDiskWrites()
+                    .detectNetwork()
+                    .penaltyLog()
+                    .build()
+            )
+            StrictMode.setVmPolicy(
+                StrictMode.VmPolicy.Builder()
+                    .detectLeakedClosableObjects()
+                    .penaltyLog()
+                    .build()
+            )
         }
-        repairReaderDataBeforeUi()
+        // 数据修复只读写 prefs 和阅读配置，耗时在毫秒级，留在主线程保证首屏读到的是修好的值；
+        // 真正贵的是打开数据库，已挪到下面的 IO 协程里。
+        ReaderDataRepair.repairOnAppStart()
         oldConfig = Configuration(resources.configuration)
         applyDayNightInit(this)
         registerActivityLifecycleCallbacks(LifecycleHelp)
         defaultSharedPreferences.registerOnSharedPreferenceChangeListener(AppConfig)
         Coroutine.async {
+            // 数据库首次打开要做 SQLite 初始化，升级时还要跑迁移。以前放在 onCreate 里
+            // 直接阻塞主线程，冷启动会多出几百毫秒；这里提前在 IO 线程预热。
+            runCatching {
+                appDb.openHelper.writableDatabase
+            }.onFailure {
+                Log.e("App", "open database failed", it)
+            }
             RestoreJournal.recoverIfNeeded("应用启动检测到上次恢复未完成")
             RestoreJournal.markStableIfPending()
             LogUtils.init(this@App)
@@ -150,15 +176,6 @@ class App : Application() {
             }
             AutoTaskService.restoreSchedule(appCtx)
         }
-    }
-
-    private fun repairReaderDataBeforeUi() {
-        runCatching {
-            appDb.openHelper.writableDatabase
-        }.onFailure {
-            Log.e("App", "open database before reader data repair failed", it)
-        }
-        ReaderDataRepair.repairOnAppStart()
     }
 
     override fun attachBaseContext(base: Context) {
