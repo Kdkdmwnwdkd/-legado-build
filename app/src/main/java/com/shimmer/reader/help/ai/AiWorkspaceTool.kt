@@ -744,6 +744,7 @@ object AiWorkspaceTool {
                 )
             }
         }
+        val (stages, firstFailure) = buildDebugStageReport(source.bookSourceUrl, key)
         ok()
             .put("sessionId", sessionId)
             .put("path", args.optString("path"))
@@ -751,8 +752,76 @@ object AiWorkspaceTool {
             .put("key", key)
             .put("finished", state != null)
             .put("success", state == 1000)
+            .put("stages", stages)
+            .put("firstFailure", firstFailure ?: JSONObject.NULL)
             .put("logs", JSONArray(logs.takeLast(80)))
             .toString()
+    }
+
+    /**
+     * 把调试走过的四个阶段整理成结构化结论。
+     *
+     * 搜索带了 tocUrl 时详情阶段会被跳过，这种情况标 skipped 不算失败；
+     * 真正卡住的位置标 failed，没来得及跑的标 not_run，两者取第一个作为 firstFailure。
+     */
+    private fun buildDebugStageReport(sourceUrl: String, key: String): Pair<JSONArray, JSONObject?> {
+        val trace = Debug.stageTrace(sourceUrl)
+        val expected = when {
+            key.startsWith("http://", true) || key.startsWith("https://", true) ->
+                listOf(Debug.DebugStage.DETAIL, Debug.DebugStage.TOC, Debug.DebugStage.CONTENT)
+
+            key.contains("::") ->
+                listOf(
+                    Debug.DebugStage.EXPLORE, Debug.DebugStage.DETAIL,
+                    Debug.DebugStage.TOC, Debug.DebugStage.CONTENT
+                )
+
+            key.startsWith("++") ->
+                listOf(Debug.DebugStage.TOC, Debug.DebugStage.CONTENT)
+
+            key.startsWith("--") ->
+                listOf(Debug.DebugStage.CONTENT)
+
+            else ->
+                listOf(
+                    Debug.DebugStage.SEARCH, Debug.DebugStage.DETAIL,
+                    Debug.DebugStage.TOC, Debug.DebugStage.CONTENT
+                )
+        }
+        val lastRecordedIndex = expected.indexOfLast { stage -> trace.any { it.stage == stage } }
+        val stages = JSONArray()
+        var firstFailure: JSONObject? = null
+        expected.forEachIndexed { index, stage ->
+            val record = trace.lastOrNull { it.stage == stage }
+            val status = when {
+                record == null -> if (index < lastRecordedIndex) "skipped" else "not_run"
+                record.success -> "passed"
+                else -> "failed"
+            }
+            val message = record?.message.orEmpty()
+            stages.put(
+                JSONObject()
+                    .put("stage", stage.key)
+                    .put("status", status)
+                    .put("message", message)
+            )
+            if (firstFailure == null && (status == "failed" || status == "not_run")) {
+                firstFailure = JSONObject()
+                    .put("stage", stage.key)
+                    .put("status", status)
+                    .put("message", message.ifBlank { "未执行到该阶段" })
+                    .put("hint", debugStageHint(stage))
+            }
+        }
+        return stages to firstFailure
+    }
+
+    private fun debugStageHint(stage: Debug.DebugStage): String = when (stage) {
+        Debug.DebugStage.EXPLORE -> "检查 exploreUrl 与 ruleExplore"
+        Debug.DebugStage.SEARCH -> "检查 searchUrl 与 ruleSearch"
+        Debug.DebugStage.DETAIL -> "检查 ruleBookInfo"
+        Debug.DebugStage.TOC -> "检查 ruleToc"
+        Debug.DebugStage.CONTENT -> "检查 ruleContent"
     }
 
     private fun applyBookSource(args: JSONObject?): String {
@@ -1667,7 +1736,10 @@ object AiWorkspaceTool {
 
     private fun debugBookSourceDefinition() = functionDef(
         TOOL_DEBUG_BOOK_SOURCE,
-        "Debug a Legado book source JSON file from the AI workspace using the native debug flow.",
+        "Debug a Legado book source JSON file from the AI workspace using the native debug flow. " +
+                "The result includes stages (search/detail/toc/content with passed/failed/skipped/not_run) " +
+                "and firstFailure with a hint. Fix only the rule of the first failed stage before retrying; " +
+                "do not rewrite later-stage rules while an earlier stage still fails.",
         JSONObject()
             .put("sessionId", stringProp("Optional workspace session id."))
             .put("path", stringProp("Workspace source JSON path."))

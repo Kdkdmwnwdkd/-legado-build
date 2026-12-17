@@ -31,6 +31,50 @@ object Debug {
     private val debugFinalStateMap = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     var isChecking: Boolean = false
 
+    /**
+     * 书源调试走过的链路：搜索 → 详情 → 目录 → 正文。
+     *
+     * 日志是一堆人类可读的文字，AI 得自己猜卡在哪一步；这里按阶段记下明确结论，
+     * `workspace_debug_book_source` 会把它和 firstFailure 一起返回，让模型只改
+     * 第一个失败阶段对应的规则，不要盲改后面还能用的部分。
+     */
+    enum class DebugStage(val key: String) {
+        EXPLORE("explore"),
+        SEARCH("search"),
+        DETAIL("detail"),
+        TOC("toc"),
+        CONTENT("content")
+    }
+
+    data class StageResult(
+        val stage: DebugStage,
+        val success: Boolean,
+        val message: String
+    )
+
+    private val stageTraceMap = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CopyOnWriteArrayList<StageResult>>()
+
+    fun resetStageTrace(sourceUrl: String?) {
+        if (sourceUrl == null) return
+        stageTraceMap[sourceUrl] = java.util.concurrent.CopyOnWriteArrayList()
+    }
+
+    fun stageTrace(sourceUrl: String?): List<StageResult> {
+        if (sourceUrl == null) return emptyList()
+        return stageTraceMap[sourceUrl]?.toList().orEmpty()
+    }
+
+    private fun recordStage(sourceUrl: String?, stage: DebugStage, success: Boolean, message: String) {
+        if (sourceUrl == null) return
+        stageTraceMap
+            .getOrPut(sourceUrl) { java.util.concurrent.CopyOnWriteArrayList() }
+            .add(StageResult(stage, success, message.take(300)))
+    }
+
+    private fun errorMessage(error: Throwable): String {
+        return error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+    }
+
     @SuppressLint("ConstantLocale")
     private val debugTimeFormat = SimpleDateFormat("[mm:ss.SSS]", Locale.getDefault())
     private var startTime: Long = System.currentTimeMillis()
@@ -270,6 +314,7 @@ object Debug {
     fun startDebug(scope: CoroutineScope, bookSource: BookSource, key: String) {
         cancelDebug()
         debugSource = bookSource.bookSourceUrl
+        resetStageTrace(debugSource)
         startTime = System.currentTimeMillis()
         when {
             key.isAbsUrl() -> {
@@ -318,14 +363,17 @@ object Debug {
         val explore = WebBook.exploreBook(scope, bookSource, url, 1)
             .onSuccess { exploreBooks ->
                 if (exploreBooks.isNotEmpty()) {
+                    recordStage(debugSource, DebugStage.EXPLORE, true, "发现页解析到 ${exploreBooks.size} 本书")
                     log(debugSource, appCtx.getString(R.string.dbg_explore_parse_done))
                     log(debugSource, showTime = false)
                     infoDebug(scope, bookSource, exploreBooks[0].toBook())
                 } else {
+                    recordStage(debugSource, DebugStage.EXPLORE, false, "发现页解析结果为空")
                     log(debugSource, appCtx.getString(R.string.dbg_no_books), state = -1)
                 }
             }
             .onError {
+                recordStage(debugSource, DebugStage.EXPLORE, false, errorMessage(it))
                 log(debugSource, it.stackTraceStr, state = -1)
             }
         tasks.add(explore)
@@ -336,14 +384,17 @@ object Debug {
         val search = WebBook.searchBook(scope, bookSource, key, 1)
             .onSuccess { searchBooks ->
                 if (searchBooks.isNotEmpty()) {
+                    recordStage(debugSource, DebugStage.SEARCH, true, "搜索到 ${searchBooks.size} 条结果")
                     log(debugSource, appCtx.getString(R.string.dbg_search_parse_done))
                     log(debugSource, showTime = false)
                     infoDebug(scope, bookSource, searchBooks[0].toBook())
                 } else {
+                    recordStage(debugSource, DebugStage.SEARCH, false, "搜索结果为 0 条")
                     log(debugSource, appCtx.getString(R.string.dbg_no_books), state = -1)
                 }
             }
             .onError {
+                recordStage(debugSource, DebugStage.SEARCH, false, errorMessage(it))
                 log(debugSource, it.stackTraceStr, state = -1)
             }
         tasks.add(search)
@@ -359,6 +410,7 @@ object Debug {
         log(debugSource, appCtx.getString(R.string.dbg_start_parse_detail))
         val info = WebBook.getBookInfo(scope, bookSource, book)
             .onSuccess {
+                recordStage(debugSource, DebugStage.DETAIL, true, "详情页解析成功")
                 log(debugSource, appCtx.getString(R.string.dbg_detail_parse_done))
                 log(debugSource, showTime = false)
                 if (!book.isWebFile) {
@@ -368,6 +420,7 @@ object Debug {
                 }
             }
             .onError {
+                recordStage(debugSource, DebugStage.DETAIL, false, errorMessage(it))
                 log(debugSource, it.stackTraceStr, state = -1)
             }
         tasks.add(info)
@@ -377,17 +430,20 @@ object Debug {
         log(debugSource, appCtx.getString(R.string.dbg_start_parse_toc))
         val chapterList = WebBook.getChapterList(scope, bookSource, book)
             .onSuccess { chapters ->
-                log(debugSource, appCtx.getString(R.string.dbg_toc_parse_done))
-                log(debugSource, showTime = false)
                 val toc = chapters.filter { !(it.isVolume && it.url.startsWith(it.title)) }
                 if (toc.isEmpty()) {
+                    recordStage(debugSource, DebugStage.TOC, false, "目录为空")
                     log(debugSource, appCtx.getString(R.string.dbg_no_chapters))
                     return@onSuccess
                 }
+                recordStage(debugSource, DebugStage.TOC, true, "目录共 ${toc.size} 章")
+                log(debugSource, appCtx.getString(R.string.dbg_toc_parse_done))
+                log(debugSource, showTime = false)
                 val nextChapterUrl = toc.getOrNull(1)?.url ?: toc.first().url
                 contentDebug(scope, bookSource, book, toc.first(), nextChapterUrl)
             }
             .onError {
+                recordStage(debugSource, DebugStage.TOC, false, errorMessage(it))
                 log(debugSource, it.stackTraceStr, state = -1)
             }
         tasks.add(chapterList)
@@ -409,8 +465,10 @@ object Debug {
             nextChapterUrl = nextChapterUrl,
             needSave = false
         ).onSuccess {
+            recordStage(debugSource, DebugStage.CONTENT, true, "正文解析成功")
             log(debugSource, appCtx.getString(R.string.dbg_text_parse_done), state = 1000)
         }.onError {
+            recordStage(debugSource, DebugStage.CONTENT, false, errorMessage(it))
             log(debugSource, it.stackTraceStr, state = -1)
         }
         tasks.add(content)
