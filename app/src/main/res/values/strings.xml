@@ -112,6 +112,13 @@
     <string name="retry">重试</string>
     <string name="web_service">Web 服务</string>
     <string name="web_service_desc">用浏览器写源或看书</string>
+    <string name="web_access_url_copy_title">复制 Web 访问地址</string>
+    <string name="web_access_url_copy_summary">带访问令牌的完整地址，在浏览器打开后自动登录；MCP 与脚本调用需携带同一令牌</string>
+    <string name="web_access_token_reset_title">重置 Web 访问令牌</string>
+    <string name="web_access_token_reset_summary">生成新令牌，已授权的浏览器和设备需要重新用新地址打开</string>
+    <string name="web_access_url_copied">已复制 Web 访问地址</string>
+    <string name="web_access_token_reset_done">已重置令牌，请用新地址重新打开</string>
+    <string name="web_service_not_running">请先开启 Web 服务</string>
     <string name="web_edit_source">Web 编辑书源</string>
     <string name="epub_read_engine">EPUB阅读引擎</string>
     <string name="epub_read_engine_summary">默认使用Direct EPUB引擎。纯文本仅作为用户主动选择的兼容模式，Direct渲染失败时不会自动切换。</string>

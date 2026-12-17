@@ -38,8 +38,11 @@ import com.shimmer.reader.utils.postEvent
 import com.shimmer.reader.utils.putPrefString
 import com.shimmer.reader.utils.removePref
 import com.shimmer.reader.utils.restart
+import com.shimmer.reader.utils.sendToClip
 import com.shimmer.reader.utils.showDialogFragment
 import com.shimmer.reader.utils.startActivity
+import com.shimmer.reader.utils.toastOnUi
+import com.shimmer.reader.web.WebAuth
 import splitties.init.appCtx
 
 /**
@@ -385,6 +388,18 @@ class OtherConfigFragment : ComposeSettingFragment() {
                 onSelected = { AppConfig.webPort = it }
             ),
             SettingActionSpec(
+                key = "copyWebAccessUrl",
+                title = str(R.string.web_access_url_copy_title),
+                summary = str(R.string.web_access_url_copy_summary),
+                onClick = ::copyWebAccessUrl
+            ),
+            SettingActionSpec(
+                key = "resetWebAccessToken",
+                title = str(R.string.web_access_token_reset_title),
+                summary = str(R.string.web_access_token_reset_summary),
+                onClick = ::resetWebAccessToken
+            ),
+            SettingActionSpec(
                 key = PreferKey.cleanCache,
                 title = str(R.string.clear_cache),
                 summary = str(R.string.clear_cache_summary),
@@ -573,6 +588,30 @@ class OtherConfigFragment : ComposeSettingFragment() {
             positiveText = str(android.R.string.ok),
             negativeText = str(R.string.no),
             onPositive = { viewModel.clearCache() }
+        )
+    }
+
+    private fun copyWebAccessUrl() {
+        val host = WebService.hostAddress
+        if (!WebService.isRun || host.isBlank() || !host.startsWith("http")) {
+            appCtx.toastOnUi(R.string.web_service_not_running)
+            return
+        }
+        val url = "$host/?token=${WebAuth.token()}"
+        appCtx.sendToClip(url)
+        appCtx.toastOnUi(R.string.web_access_url_copied)
+    }
+
+    private fun resetWebAccessToken() {
+        showComposeConfirmDialog(
+            title = str(R.string.web_access_token_reset_title),
+            message = str(R.string.web_access_token_reset_summary),
+            positiveText = str(android.R.string.ok),
+            negativeText = str(R.string.no),
+            onPositive = {
+                AppConfig.resetWebServiceToken()
+                appCtx.toastOnUi(R.string.web_access_token_reset_done)
+            }
         )
     }
 

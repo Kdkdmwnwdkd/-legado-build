@@ -2433,6 +2433,32 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
             appCtx.putPrefInt(PreferKey.webPort, value)
         }
 
+    /**
+     * Web 服务访问令牌，首次读取时自动生成。
+     *
+     * 和 AI 密钥一样放在不参与备份的私有 prefs 里：令牌能读写书架和书源，
+     * 不该跟着云备份或设备迁移跑到别处。
+     */
+    val webServiceToken: String
+        get() = ensureWebServiceToken()
+
+    @Synchronized
+    private fun ensureWebServiceToken(): String {
+        val stored = getSecretString(PreferKey.webServiceToken)
+        if (!stored.isNullOrBlank()) return stored
+        return resetWebServiceToken()
+    }
+
+    @Synchronized
+    fun resetWebServiceToken(): String {
+        val random = java.security.SecureRandom()
+        val bytes = ByteArray(16)
+        random.nextBytes(bytes)
+        val token = bytes.joinToString("") { "%02x".format(it) }
+        putSecretString(PreferKey.webServiceToken, token)
+        return token
+    }
+
     var tocUiUseReplace: Boolean
         get() = appCtx.getPrefBoolean(PreferKey.tocUiUseReplace)
         set(value) {
