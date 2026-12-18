@@ -11,12 +11,10 @@ on:
       - '**/modules/web/**'
   workflow_dispatch:
 
-env:
-  UPSTREAM_REPOSITORY: Kdkdmwnwdkd/-legado-build
-
-# git-auto-commit 需要往 main 回写构建产物，默认只读令牌会 403
+# main 受分支保护（要求状态检查通过），机器人直接 push 回写会触发 GH006 被拒。
+# 这里只负责构建与产出产物，改完前端后把 modules/web/dist 同步进 app/src/main/assets/web/vue 再提交。
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -58,13 +56,13 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-          version="v$(date -d "8 hour" -u +3.%y.%m%d%H)"
-          echo "APP_VER=$version" >> $GITHUB_ENV
 
-      - name: push changes
-        if: ${{ github.event_name != 'pull_request' && github.repository == env.UPSTREAM_REPOSITORY }}
-        uses: stefanzweifel/git-auto-commit-action@v7.2.1
+      - name: Report committed asset drift
+        run: git status --short app/src/main/assets/web/vue || true
+
+      - name: Upload web bundle
+        uses: actions/upload-artifact@v7
         with:
-          commit_message: Bump web ${{ env.APP_VER}}
-          file_pattern: app/src/main/assets/web/vue/
+          name: web-dist
+          path: modules/web/dist
 

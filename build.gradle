@@ -48,6 +48,27 @@ plugins {
     alias libs.plugins.download apply false
 }
 
+allprojects {
+    configurations.configureEach {
+        if (name == 'androidLintTool') {
+            // Android Lint 工具在 JVM 上运行，不打进 APK；单独钉到 JRE 安全版本。
+            resolutionStrategy.force(
+                'com.google.guava:guava:33.7.2-jre',
+                'org.apache.commons:commons-lang3:3.18.0',
+                'org.apache.httpcomponents:httpclient:4.5.14',
+                'org.bouncycastle:bcpkix-jdk18on:1.85',
+                'org.bouncycastle:bcprov-jdk18on:1.85'
+            )
+        } else if (name.endsWith('CompileClasspath') || name.endsWith('RuntimeClasspath')) {
+            // 运行时会进 APK 的旧传递依赖：media3-common 拉入 Guava，commons-text 拉入 commons-lang3。
+            resolutionStrategy.force(
+                'com.google.guava:guava:33.7.2-android',
+                'org.apache.commons:commons-lang3:3.18.0'
+            )
+        }
+    }
+}
+
 tasks.register('clean', Delete) {
     delete rootProject.layout.buildDirectory
 }
