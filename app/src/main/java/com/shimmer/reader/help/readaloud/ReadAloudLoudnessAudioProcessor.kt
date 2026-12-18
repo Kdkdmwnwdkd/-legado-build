@@ -28,7 +28,10 @@ class ReadAloudLoudnessAudioProcessor : BaseAudioProcessor() {
         return inputAudioFormat
     }
 
-    override fun isActive(): Boolean = super.isActive()
+    override fun isActive(): Boolean {
+        super.isActive()
+        return true
+    }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val output = replaceOutputBuffer(inputBuffer.remaining())
