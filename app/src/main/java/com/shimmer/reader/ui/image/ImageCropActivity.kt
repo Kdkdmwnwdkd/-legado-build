@@ -199,6 +199,7 @@ class ImageCropActivity : BaseActivity<ActivityImageCropBinding>(
         targetDecodeHeight: Int,
         sourceUri: Uri
     ): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
         return kotlin.runCatching {
             val source = ImageDecoder.createSource(file)
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->

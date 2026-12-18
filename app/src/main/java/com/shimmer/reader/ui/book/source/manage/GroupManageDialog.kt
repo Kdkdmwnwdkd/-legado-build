@@ -3,6 +3,7 @@ package com.shimmer.reader.ui.book.source.manage
 import android.view.View
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.activityViewModels
@@ -28,8 +29,7 @@ class GroupManageDialog : ComposeDialogFragment() {
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                val groups by appDb.bookSourceDao.flowGroups()
-                    .conflate()
+                val groups by remember { appDb.bookSourceDao.flowGroups().conflate() }
                     .collectAsState(initial = emptyList())
                 ComposeGroupManageDialogContent(
                     groups = groups,

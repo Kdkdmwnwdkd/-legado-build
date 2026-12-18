@@ -89,8 +89,7 @@ class SourceDomainCompareDialog : ComposeDialogFragment() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 val style = rememberAppDialogStyle()
-                val rows by appDb.bookSourceDao.flowCapabilities()
-                    .conflate()
+                val rows by remember { appDb.bookSourceDao.flowCapabilities().conflate() }
                     .collectAsState(initial = emptyList())
                 val group = remember(rows, hostArg) {
                     val caps = rows.asSequence()

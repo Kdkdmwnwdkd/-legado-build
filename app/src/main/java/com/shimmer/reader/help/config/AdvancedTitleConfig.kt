@@ -1,5 +1,6 @@
 package com.shimmer.reader.help.config
 
+import android.os.Build
 import com.airbnb.lottie.LottieCompositionFactory
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
@@ -199,7 +200,12 @@ object AdvancedTitleConfig {
         val match = runCatching { Regex(pattern).find(title) }.getOrNull()
         if (match != null) {
             val groups = match.groups
-            val namedGroups = groups as? MatchNamedGroupCollection
+            // 命名分组依赖 API 26 的 Matcher.start(String)，低版本直接走数字分组回退
+            val namedGroups = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                groups as? MatchNamedGroupCollection
+            } else {
+                null
+            }
             val namedS1 = runCatching { namedGroups?.get("s1")?.value }.getOrNull()
             val namedS2 = runCatching { namedGroups?.get("s2")?.value }.getOrNull()
             val s1 = (namedS1 ?: groups.getOrNull(1)?.value).orEmpty().trim()

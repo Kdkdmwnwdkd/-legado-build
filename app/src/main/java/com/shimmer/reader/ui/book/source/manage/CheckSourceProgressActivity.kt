@@ -91,7 +91,7 @@ class CheckSourceProgressActivity : BaseActivity<ViewBinding>(
             withContext(Dispatchers.Main) {
                 alert(
                     title = getString(R.string.ai_repair_source),
-                    message = getString(R.string.ai_repair_confirm, source.bookSourceName)
+                    message = getString(R.string.ai_repair_confirm)
                 ) {
                     okButton {
                         AiSourceRepair.launch(this@CheckSourceProgressActivity, source, reason)

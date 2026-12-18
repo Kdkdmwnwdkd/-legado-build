@@ -28,7 +28,7 @@
     <string name="bgm_processing_busy">正在处理，请稍候</string>
     <string name="bgm_exporting_zip">正在整理%1$s ZIP…</string>
     <string name="bgm_export_zip_title">导出%1$s ZIP</string>
-    <string name="bgm_export_file_name">%1$s包_%2$s.zip</string>
+    <string name="bgm_export_file_name">%1$s包_%2$d.zip</string>
 
     <string name="bgm_empty_music">暂无配乐。导入音乐后，AI 可以按段落范围选择配乐。</string>
     <string name="bgm_empty_sfx">暂无音效。导入短音频并添加标签后，AI 可以为开门、脚步、撞击等候选事件选择音效。</string>
