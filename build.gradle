@@ -12,6 +12,23 @@ buildscript {
 //        splitties_version = '3.0.0'
 //        room_version = '2.6.1'
     }
+    configurations.classpath {
+        resolutionStrategy {
+            // 构建脚本类路径上的传递依赖，不会打进 APK。
+            // 钉到各自的安全版本，避免 Dependabot 一直报旧版本告警。
+            // jsoup 和 Kotlin 插件不在这里：前者升级会破坏书源解析，
+            // 后者需要连同 KSP/Compose 一起迁移，见 libs.versions.toml 与 dependabot.yml。
+            force(
+                'com.google.guava:guava:33.7.2-jre',
+                'org.apache.commons:commons-lang3:3.18.0',
+                'org.apache.httpcomponents:httpclient:4.5.14',
+                'org.bitbucket.b_c:jose4j:0.9.6',
+                'org.bouncycastle:bcpkix-jdk18on:1.85',
+                'org.bouncycastle:bcprov-jdk18on:1.85',
+                'org.jdom:jdom2:2.0.6.1'
+            )
+        }
+    }
 }
 
 plugins {
