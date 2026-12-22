@@ -61,6 +61,13 @@
 -keep class * extends com.shimmer.reader.help.JsExtensions{*;}
 # 数据类
 -keep class **.data.entities.**{*;}
+# Gson 通过反射按字段名读写 JSON，字段名必须保留。
+# 之前只保留了 data.entities，其余 JSON 模型（阅读记录快照、阅读目标、云存储配置、
+# 恢复日志、自动任务等）字段被改成 a/b/c，旧版本写下的 JSON 读出来字段全是 null，
+# 运行时空指针。这里统一保留应用内所有字段名；类名仍可混淆，体积影响很小。
+-keepclassmembers class com.shimmer.reader.** {
+    <fields>;
+}
 # AI 配置通过 Gson 反射读写字段，字段名不能被混淆
 -keepclassmembers class com.shimmer.reader.ui.main.ai.** {
     <fields>;

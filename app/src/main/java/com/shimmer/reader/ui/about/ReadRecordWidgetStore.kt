@@ -69,6 +69,23 @@ object ReadRecordWidgetStore {
         val raw = appCtx.getPrefString(PreferKey.readRecordRecentSnapshots).orEmpty()
         if (raw.isBlank()) return emptyList()
         return GSON.fromJsonArray<ReadRecentVisualSnapshot>(raw).getOrDefault(emptyList())
+            .map { it.sanitized() }
+            .filter { it.bookUrl.isNotBlank() || it.name.isNotBlank() }
+    }
+
+    /**
+     * Gson 用 Unsafe 创建对象，JSON 里缺字段时非空 String 也会是 null，
+     * 旧版本残留或损坏的数据直接使用会空指针，这里统一兜底。
+     */
+    private fun ReadRecentVisualSnapshot.sanitized(): ReadRecentVisualSnapshot {
+        return ReadRecentVisualSnapshot(
+            bookUrl = bookUrl.orEmpty(),
+            name = name.orEmpty(),
+            author = author.orEmpty(),
+            coverUrl = coverUrl,
+            customCoverUrl = customCoverUrl,
+            lastRead = lastRead
+        )
     }
 
     private fun saveRecentSnapshots(items: List<ReadRecentVisualSnapshot>) {
@@ -153,8 +170,8 @@ object ReadRecordWidgetStore {
         .flatMap { appDb.bookDao.getLatestDisplayInfosByNames(it) }
 
     private fun ReadRecentVisualSnapshot.identityKey(): String {
-        val normalizedName = name.trim()
-        val normalizedAuthor = author.trim()
+        val normalizedName = name.orEmpty().trim()
+        val normalizedAuthor = author.orEmpty().trim()
         return if (normalizedName.isNotEmpty()) {
             "$normalizedName\n$normalizedAuthor"
         } else {
@@ -165,8 +182,8 @@ object ReadRecordWidgetStore {
     private fun ReadRecentVisualSnapshot.sameBook(name: String, author: String?): Boolean {
         val normalizedName = name.trim()
         if (normalizedName.isEmpty()) return false
-        return this.name.trim() == normalizedName &&
-            this.author.trim() == author.orEmpty().trim()
+        return this.name.orEmpty().trim() == normalizedName &&
+            this.author.orEmpty().trim() == author.orEmpty().trim()
     }
 
     private fun updateAllWidgets() {
