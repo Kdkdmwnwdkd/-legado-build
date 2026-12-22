@@ -290,13 +290,15 @@ tap_tab() {
   shot "$2"
   note "pid after tab $1%: $(adb shell pidof $PKG)"
 }
-tap_tab 73 "shot-4-mine"
-dump_ui "mine"
-if grep -q "旧版测试书" "$OUT/ui-mine.xml" 2>/dev/null; then
+# 58% 是「阅读记录」页：上次 3.26.12182220 就是在这里 buildDashboard 读旧快照时崩的
+tap_tab 58 "shot-4b-readrecord"
+dump_ui "readrecord"
+if grep -q "旧版测试书" "$OUT/ui-readrecord.xml" 2>/dev/null; then
   note "旧数据已生效：阅读记录页显示了注入的旧快照"
 else
   note "::warning::阅读记录页未看到注入的旧快照文案（可能未渲染或数据没读到）"
 fi
+tap_tab 73 "shot-4-mine"
 tap_tab 29 "shot-5-discovery"
 tap_tab 14 "shot-6-bookshelf"
 tap_tab 88 "shot-7-search"
