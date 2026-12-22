@@ -39,6 +39,25 @@ case "$ACT" in
 esac
 note "component=$ACT"
 
+# 反复识别并关闭弹窗（隐私协议 / 帮助 / 本地密码 / 更新日志 等）。
+# 每轮只 dump 一次界面，按优先级取第一个能点到的按钮，优先「取消/关闭」避免副作用。
+dismiss_dialogs() {
+  local prefix="$1"
+  local rounds="${2:-8}"
+  local labels="取消|CANCEL|Cancel|暂不|以后再说|关闭|Close|CLOSE|知道了|跳过|同意|AGREE|Agree|接受|确定|OK|好的"
+  local i=1
+  while [ "$i" -le "$rounds" ]; do
+    if tap_first "$labels" "$prefix-$i"; then
+      sleep 3
+    else
+      note "dismiss[$prefix] 无弹窗，共 $((i-1)) 轮"
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  note "dismiss[$prefix] 达到最大轮数 $rounds"
+}
+
 shot() {
   adb shell screencap -p "/sdcard/$1.png" >/dev/null 2>&1
   adb pull "/sdcard/$1.png" "$OUT/$1.png" >/dev/null 2>&1
@@ -50,6 +69,47 @@ dump_ui() {
   local texts
   texts=$(grep -o 'text="[^"]*"' "$OUT/ui-$1.xml" 2>/dev/null | sed 's/text="//;s/"$//' | grep -v '^$' | head -c 300 | tr '\n' '|')
   note "UI[$1] texts=$texts"
+}
+
+tap_first() {
+  local labels="$1"
+  local tag="${2:-tap}"
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  adb shell cat /sdcard/ui.xml 2>/dev/null > "$OUT/ui-$tag.xml"
+  local out
+  out=$(python3 - "$labels" "$OUT/ui-$tag.xml" <<'PYEOF'
+import re, sys
+labels = sys.argv[1].split('|')
+try:
+    s = open(sys.argv[2], encoding='utf-8', errors='ignore').read()
+except Exception:
+    s = ''
+nodes = re.findall(r'<node\b[^>]*>', s)
+def find(label):
+    for node in nodes:
+        m = re.search(r'text="([^"]*)"', node)
+        if not m or m.group(1).strip() != label:
+            continue
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        if b:
+            x1, y1, x2, y2 = map(int, b.groups())
+            return (x1 + x2) // 2, (y1 + y2) // 2
+    return None
+for label in labels:
+    p = find(label)
+    if p:
+        print(p[0], p[1], label)
+        break
+PYEOF
+)
+  if [ -n "$out" ]; then
+    note "tap_first[$tag] $out"
+    set -- $out
+    adb shell input tap "$1" "$2"
+    return 0
+  fi
+  note "tap_first[$tag] not found"
+  return 1
 }
 
 tap_text() {
@@ -98,14 +158,8 @@ adb logcat -c; adb logcat -b crash -c
 adb shell am start -W -n "$ACT" > "$OUT/launch-1.txt" 2>&1
 sleep 5
 dump_ui "first-1"
-tap_text "同意|AGREE|Agree|接受|Allow" "agree"
+dismiss_dialogs "first" 8
 sleep 3
-dump_ui "first-2"
-tap_text "关闭|Close|CLOSE|确定|知道了|跳过" "close"
-sleep 2
-dump_ui "first-3"
-tap_text "取消|CANCEL|Cancel|暂不|跳过" "cancel"
-sleep 4
 shot "shot-1-first-launch"
 note "first-launch pid=$(adb shell pidof $PKG)"
 if [ -z "$(adb shell pidof $PKG)" ]; then
@@ -121,6 +175,12 @@ sleep 2
 adb root > "$OUT/root.txt" 2>&1
 adb wait-for-device
 sleep 2
+
+# 备份应用数据目录的 SELinux 上下文：tar 解包出来的文件会带 root/shell 的标签，
+# 直接 restorecon 可能丢掉 app_data_file 的 MLS category，导致应用读不到 old prefs，
+# 所以恢复后要按原目录上下文 chcon 回去。
+DIR_CTX=$(adb shell "ls -dZ /data/data/$PKG" 2>/dev/null | grep -oE 'u:object_r:[^ ]+' | head -n 1 | tr -d '\r')
+note "data dir context=$DIR_CTX"
 
 adb shell "tar -cf /data/local/tmp/upgrade-smoke-base.tar -C /data/data/$PKG files shared_prefs databases" > "$OUT/tar-base.txt" 2>&1
 adb exec-out "cat /data/local/tmp/upgrade-smoke-base.tar" > "$OUT/base-data.tar" 2>/dev/null
@@ -143,6 +203,16 @@ adb shell "am force-stop $PKG"
 sleep 1
 adb shell "rm -rf /data/data/$PKG/files /data/data/$PKG/shared_prefs /data/data/$PKG/databases" 2>&1 | tee -a "$OUT/report.txt"
 adb shell "tar -xf /data/local/tmp/upgrade-smoke-legacy.tar -C /data/data/$PKG && chown -R \$(stat -c %u:%g /data/data/$PKG) /data/data/$PKG && restorecon -R /data/data/$PKG" 2>&1 | tee -a "$OUT/report.txt"
+if [ -n "$DIR_CTX" ]; then
+  adb shell "chcon -R $DIR_CTX /data/data/$PKG/shared_prefs /data/data/$PKG/files /data/data/$PKG/databases" 2>&1 | tee -a "$OUT/report.txt"
+fi
+{
+  echo "--- restored local.xml ---"
+  adb shell "cat /data/data/$PKG/shared_prefs/local.xml" 2>&1
+  echo "--- restored prefs perms ---"
+  adb shell "ls -laZ /data/data/$PKG/shared_prefs" 2>&1
+} > "$OUT/restored-prefs.txt"
+grep -E "privacyPolicyOk|appVersionCode|firstOpen" "$OUT/restored-prefs.txt" | head -10 | tee -a "$OUT/report.txt"
 
 note "== upgrade install =="
 adb install -r -d "$APK" > "$OUT/install-2.txt" 2>&1
@@ -158,10 +228,7 @@ adb shell am start -W -n "$ACT" > "$OUT/launch-2.txt" 2>&1
 sleep 5
 shot "shot-2-after-upgrade-5s"
 dump_ui "upgrade-1"
-tap_text "关闭|Close|CLOSE|确定|知道了|跳过|以后再说" "upgrade-close"
-sleep 3
-dump_ui "upgrade-2"
-tap_text "取消|CANCEL|Cancel|暂不|以后再说" "upgrade-cancel"
+dismiss_dialogs "upgrade" 8
 sleep 4
 shot "shot-3-after-upgrade-12s"
 note "pid@12s=$(adb shell pidof $PKG)"
@@ -191,19 +258,21 @@ adb logcat -d -v threadtime > "$OUT/logcat.txt" 2>/dev/null
 adb logcat -d -b crash -v threadtime > "$OUT/crash.txt" 2>/dev/null
 adb shell dumpsys activity exit-info "$PKG" > "$OUT/exit-info.txt" 2>/dev/null
 
-# crash buffer 里只统计本次启动之后的内容（启动前已清空）
-CRASH_HITS=$(grep -cE "FATAL EXCEPTION" "$OUT/crash.txt" 2>/dev/null)
-note "crash-buffer FATAL count=$CRASH_HITS"
+# crash buffer 里只统计本次启动之后的内容（启动前已清空）。
+# 注意：uiautomator dump 自身会偶发崩溃并写进 crash buffer，必须按进程名过滤，
+# 只统计 Process: com.shimmer.reader 的条目。
+CRASH_HITS=$(grep -cE "Process: ${PKG}(,|$)" "$OUT/crash.txt" 2>/dev/null)
+note "app FATAL count=$CRASH_HITS"
 
 if [ -z "$PID_FINAL" ]; then
   note "::error::升级后应用进程不存在（启动即闪退/被杀）"
   FAIL=1
 fi
 if [ "${CRASH_HITS:-0}" != "0" ]; then
-  note "::error::升级后出现 FATAL EXCEPTION"
+  note "::error::升级后应用出现 FATAL EXCEPTION"
   FAIL=1
 fi
-grep -nE "FATAL EXCEPTION|NullPointerException|ClassCastException|IllegalArgumentException" "$OUT/crash.txt" 2>/dev/null | head -40 | tee -a "$OUT/report.txt"
+grep -nE "Process: ${PKG}" -A 4 "$OUT/crash.txt" 2>/dev/null | head -20 | tee -a "$OUT/report.txt"
 
 if [ "$FAIL" = "0" ]; then
   note "RESULT: PASS - 旧数据升级后正常进入且未崩溃"
