@@ -293,10 +293,10 @@ tap_tab() {
 # 58% 是「阅读记录」页：上次 3.26.12182220 就是在这里 buildDashboard 读旧快照时崩的
 tap_tab 58 "shot-4b-readrecord"
 dump_ui "readrecord"
-if grep -q "旧版测试书" "$OUT/ui-readrecord.xml" 2>/dev/null; then
-  note "旧数据已生效：阅读记录页显示了注入的旧快照"
+if grep -qE "旧版测试书|老读者" "$OUT/ui-readrecord.xml" 2>/dev/null; then
+  note "旧数据已生效：阅读记录页读到了注入的旧 JSON（目标/快照）"
 else
-  note "::warning::阅读记录页未看到注入的旧快照文案（可能未渲染或数据没读到）"
+  note "::warning::阅读记录页未看到注入的旧数据文案（可能未渲染或数据没读到）"
 fi
 tap_tab 73 "shot-4-mine"
 tap_tab 29 "shot-5-discovery"
