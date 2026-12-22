@@ -1,0 +1,160 @@
+name: Upgrade Smoke
+
+# 旧数据升级冒烟：在模拟器上装真的 R8 release 包，先首启生成数据，
+# 再把「旧字段名」的偏好 JSON 写回去并覆盖安装，断言启动后不崩溃。
+#
+# 覆盖的是 3.26.12182220「有数据就崩、清数据才好」这类回归：
+# R8 开启后 Gson 模型字段若被改名，verify-r8-mapping.py 会在构建时拦截，
+# 这里再从端到端验证一遍（读旧 JSON -> 渲染阅读记录页）。
+#
+# 手动触发；改了混淆规则 / 持久化配置 / 阅读记录页时也会自动跑。
+# 跑一次约 30-40 分钟，不要放进每次 push 的常规 CI。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'app/proguard-rules.pro'
+      - 'app/src/main/java/com/shimmer/reader/ui/about/ReadRecordWidgetStore.kt'
+      - 'app/src/main/java/com/shimmer/reader/help/config/**'
+      - 'app/src/main/java/com/shimmer/reader/help/storage/**'
+      - 'app/src/main/java/com/shimmer/reader/ui/main/readrecord/**'
+      - '.github/scripts/upgrade-smoke*'
+      - '.github/workflows/upgrade-smoke.yml'
+  schedule:
+    # 每周一北京时间 04:00 跑一次，防止 R8 / 依赖升级悄悄引入类似问题
+    - cron: '0 20 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upgrade-smoke:
+    name: Emulator / upgrade smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Enable KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Tune memory for CI
+        run: |
+          {
+            echo ""
+            echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            echo "kotlin.daemon.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
+          } >> gradle.properties
+
+      - name: Configure temporary test signing
+        # release 包必须带签名才能装进模拟器。这里用一次性测试库签，
+        # 与正式发布无关；两轮安装用同一签名才能覆盖。
+        run: |
+          KEYSTORE="$RUNNER_TEMP/upgrade-smoke.jks"
+          keytool -genkeypair \
+            -keystore "$KEYSTORE" \
+            -alias smoke \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass smoke1234 -keypass smoke1234 \
+            -dname "CN=UpgradeSmoke"
+          test -s "$KEYSTORE"
+          {
+            echo ""
+            echo "RELEASE_STORE_FILE=$KEYSTORE"
+            echo "RELEASE_STORE_PASSWORD=smoke1234"
+            echo "RELEASE_KEY_ALIAS=smoke"
+            echo "RELEASE_KEY_PASSWORD=smoke1234"
+          } >> gradle.properties
+
+      - name: Prepare Gradle distribution
+        run: |
+          OFFICIAL="https://services.gradle.org/distributions/gradle-9.6.0-bin.zip"
+          MIRRORS=(
+            "https://mirrors.cloud.tencent.com/gradle/gradle-9.6.0-bin.zip"
+            "https://repo.huaweicloud.com/gradle/gradle-9.6.0-bin.zip"
+          )
+          probe() { curl -fsL -r 0-65535 --max-time 25 -o /dev/null "$1"; }
+          if probe "$OFFICIAL"; then
+            echo "官方源可用"
+            exit 0
+          fi
+          for M in "${MIRRORS[@]}"; do
+            if probe "$M"; then
+              echo "切换镜像: $M"
+              sed -i "s#^distributionUrl=.*#distributionUrl=${M}#" gradle/wrapper/gradle-wrapper.properties
+              exit 0
+            fi
+          done
+          echo "所有源均不可用，交给 wrapper 自行重试"
+
+      - name: Use Maven mirror
+        run: |
+          GUH="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GUH/init.d"
+          cp .github/ci/mirrors.gradle "$GUH/init.d/99-mirrors.gradle"
+          echo "Maven 镜像兜底已启用: $GUH/init.d/99-mirrors.gradle"
+
+      - name: Assemble x86_64 release (R8)
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleAppRelease \
+            -Pabi=x86_64 \
+            -PVERSION_NAME=3.26.99999999 \
+            -PVERSION_CODE=29999999 \
+            --max-workers=2 --stacktrace
+
+      - name: Verify R8 mapping keeps persisted fields
+        run: |
+          MAP=$(find app/build -name 'mapping.txt' | head -n 1)
+          echo "mapping: $MAP"
+          if [ -z "$MAP" ]; then
+            echo "::error::没有找到 mapping.txt，确认 R8 已开启"
+            exit 1
+          fi
+          python3 .github/scripts/verify-r8-mapping.py "$MAP"
+          cp "$MAP" upgrade-smoke-mapping.txt
+
+      - name: Emulator upgrade smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: >-
+            -no-window -no-snapshot -no-audio -no-boot-anim
+            -gpu swiftshader_indirect -camera-back none -camera-front none
+          script: bash .github/scripts/upgrade-smoke.sh
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: upgrade-smoke
+          path: |
+            upgrade-smoke-out/
+            upgrade-smoke-mapping.txt
+          if-no-files-found: warn
