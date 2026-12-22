@@ -54,6 +54,7 @@ import com.shimmer.reader.help.http.okHttpClient
 import com.shimmer.reader.help.rhino.NativeBaseSource
 import com.shimmer.reader.help.source.SourceHelp
 import com.shimmer.reader.help.storage.Backup
+import com.shimmer.reader.help.storage.PreUpgradeBackup
 import com.shimmer.reader.help.storage.ReaderDataRepair
 import com.shimmer.reader.help.storage.RestoreJournal
 import com.shimmer.reader.model.BookCover
@@ -119,6 +120,13 @@ class App : Application() {
         registerActivityLifecycleCallbacks(LifecycleHelp)
         defaultSharedPreferences.registerOnSharedPreferenceChangeListener(AppConfig)
         Coroutine.async {
+            // 版本升级前先留一份数据快照（数据库 + shared_prefs），
+            // 万一迁移或旧数据读取出问题，还能找回升级前的原始文件。
+            runCatching {
+                PreUpgradeBackup.backupIfNeeded()
+            }.onFailure {
+                Log.e("App", "pre-upgrade backup failed", it)
+            }
             // 数据库首次打开要做 SQLite 初始化，升级时还要跑迁移。以前放在 onCreate 里
             // 直接阻塞主线程，冷启动会多出几百毫秒；这里提前在 IO 线程预热。
             runCatching {

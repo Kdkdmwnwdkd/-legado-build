@@ -148,6 +148,15 @@ jobs:
           echo "APK: $APK"
           cp "$APK" "release-apks/shimmer-arm64-v8a_app_${{ steps.v.outputs.name }}_${{ steps.v.outputs.code }}.apk"
 
+      - name: Verify R8 mapping keeps persisted fields
+        # R8 改写 Gson 模型的字段名后，旧版本写下的数据会读不出来（有数据就崩、清数据正常）。
+        # 发布前检查 mapping：com.shimmer.reader.** 的字段只要被改名直接失败。
+        run: |
+          MAP=$(find app/build -name 'mapping.txt' | head -n 1)
+          test -n "$MAP"
+          echo "mapping: $MAP"
+          python3 .github/scripts/verify-r8-mapping.py "$MAP"
+
       - name: Build armeabi-v7a
         run: |
           ./gradlew :app:clean

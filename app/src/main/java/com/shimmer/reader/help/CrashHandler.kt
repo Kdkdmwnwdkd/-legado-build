@@ -1,8 +1,11 @@
 package com.shimmer.reader.help
 
 import android.annotation.SuppressLint
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.os.Build
 import android.os.Debug
 import android.os.Looper
@@ -24,6 +27,7 @@ import com.shimmer.reader.utils.longToastOnUiLegacy
 import com.shimmer.reader.utils.stackTraceStr
 import com.shimmer.reader.utils.writeText
 import splitties.init.appCtx
+import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.text.SimpleDateFormat
@@ -79,12 +83,19 @@ class CrashHandler(val context: Context) : Thread.UncaughtExceptionHandler {
         LocalConfig.appCrash = true
         RestoreJournal.markCrash()
         //保存日志文件
-        saveCrashInfo2File(ex)
+        val exported = saveCrashInfo2File(ex)
         if ((ex is OutOfMemoryError || ex.cause is OutOfMemoryError) && AppConfig.recordHeapDump) {
             doHeapDump()
         }
-        context.longToastOnUiLegacy(ex.stackTraceStr)
-        Thread.sleep(3000)
+        val message = if (exported) {
+            "${ex.stackTraceStr}\n\n崩溃日志已保存到 下载/ShimmerCrash"
+        } else {
+            ex.stackTraceStr
+        }
+        context.longToastOnUiLegacy(message)
+        // 原来卡 3 秒让用户慢慢看，但主线程已死，界面完全点不动。
+        // 日志现在同步写到下载目录，等 1.5 秒避免最后那点提示还没闪完就被杀即可。
+        Thread.sleep(1500)
     }
 
     companion object {
@@ -124,8 +135,10 @@ class CrashHandler(val context: Context) : Thread.UncaughtExceptionHandler {
 
         /**
          * 保存错误信息到文件中
+         *
+         * @return 是否已同步导出到公共下载目录（用户无需 adb 即可拿到）
          */
-        fun saveCrashInfo2File(ex: Throwable) {
+        fun saveCrashInfo2File(ex: Throwable): Boolean {
             val sb = StringBuilder()
             for ((key, value) in paramsMap) {
                 sb.append(key).append("=").append(value).append("\n")
@@ -167,6 +180,40 @@ class CrashHandler(val context: Context) : Thread.UncaughtExceptionHandler {
                         .writeText(crashLog)
                 }
             }
+            // externalCacheDir 在 Android/data 下，Android 11+ 普通文件管理器进不去。
+            // 再导出一份到公共下载目录，用户拿到日志不再依赖 adb 或第三方文件管理器。
+            return exportCrashToDownloads(fileName, crashLog)
+        }
+
+        private const val CRASH_EXPORT_DIR = "ShimmerCrash"
+
+        private fun exportCrashToDownloads(fileName: String, content: String): Boolean {
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = appCtx.contentResolver
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                        put(
+                            MediaStore.MediaColumns.RELATIVE_PATH,
+                            "${Environment.DIRECTORY_DOWNLOADS}/$CRASH_EXPORT_DIR"
+                        )
+                    }
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: return false
+                    resolver.openOutputStream(uri)?.use { out ->
+                        out.write(content.toByteArray())
+                    } ?: return false
+                    true
+                } else {
+                    val dir = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        CRASH_EXPORT_DIR
+                    ).apply { mkdirs() }
+                    File(dir, fileName).writeText(content)
+                    true
+                }
+            }.getOrDefault(false)
         }
 
         /**

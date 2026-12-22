@@ -3,7 +3,6 @@ package com.shimmer.reader.help.config
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
-import com.shimmer.reader.utils.getBoolean
 import com.shimmer.reader.utils.putBoolean
 import com.shimmer.reader.utils.putInt
 import com.shimmer.reader.utils.putLong
@@ -17,11 +16,56 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
 
     private const val versionCodeKey = "appVersionCode"
 
+    // 旧版本或异常写入可能在同一个键上留下不同类型（如 int 存进布尔键），
+    // 直接 get 会抛 ClassCastException。这里统一兜底：读失败时按 all 里的原始值做一次宽松转换。
+    private fun readBoolean(key: String, def: Boolean = false): Boolean {
+        return runCatching { getBoolean(key, def) }.getOrElse {
+            when (val raw = runCatching { all?.get(key) }.getOrNull()) {
+                is String -> raw.toBooleanStrictOrNull() ?: def
+                is Number -> raw.toInt() != 0
+                else -> def
+            }.also { value ->
+                if (value != def) runCatching { edit { putBoolean(key, value) } }
+            }
+        }
+    }
+
+    private fun readInt(key: String, def: Int = 0): Int {
+        return runCatching { getInt(key, def) }.getOrElse {
+            when (val raw = runCatching { all?.get(key) }.getOrNull()) {
+                is Number -> raw.toInt()
+                is String -> raw.toIntOrNull() ?: def
+                is Boolean -> if (raw) 1 else 0
+                else -> def
+            }.also { value ->
+                if (value != def) runCatching { edit { putInt(key, value) } }
+            }
+        }
+    }
+
+    private fun readLong(key: String, def: Long = 0): Long {
+        return runCatching { getLong(key, def) }.getOrElse {
+            when (val raw = runCatching { all?.get(key) }.getOrNull()) {
+                is Number -> raw.toLong()
+                is String -> raw.toLongOrNull() ?: def
+                else -> def
+            }.also { value ->
+                if (value != def) runCatching { edit { putLong(key, value) } }
+            }
+        }
+    }
+
+    private fun readString(key: String, def: String? = null): String? {
+        return runCatching { getString(key, def) }.getOrElse {
+            runCatching { all?.get(key)?.toString() }.getOrNull() ?: def
+        }
+    }
+
     /**
      * 本地密码,用来对需要备份的敏感信息加密,如 webdav 配置等
      */
     var password: String?
-        get() = getString("password", null)
+        get() = readString("password")
         set(value) {
             if (value != null) {
                 putString("password", value)
@@ -31,13 +75,13 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
         }
 
     var lastBackup: Long
-        get() = getLong("lastBackup", 0)
+        get() = readLong("lastBackup")
         set(value) {
             putLong("lastBackup", value)
         }
 
     var privacyPolicyOk: Boolean
-        get() = getBoolean("privacyPolicyOk")
+        get() = readBoolean("privacyPolicyOk")
         set(value) {
             putBoolean("privacyPolicyOk", value)
         }
@@ -73,19 +117,19 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
         get() = !isLastVersion(2, "needUpDictRule")
 
     var versionCode
-        get() = getLong(versionCodeKey, 0)
+        get() = readLong(versionCodeKey)
         set(value) {
             edit { putLong(versionCodeKey, value) }
         }
     var lastCheckUpdate: Long
-        get() = getLong("lastCheckUpdate", 0)
+        get() = readLong("lastCheckUpdate")
         set(value) {
             putLong("lastCheckUpdate", value)
         }
 
     val isFirstOpenApp: Boolean
         get() {
-            val value = getBoolean("firstOpen", true)
+            val value = readBoolean("firstOpen", true)
             if (value) {
                 edit { putBoolean("firstOpen", false) }
             }
@@ -98,9 +142,9 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
         versionKey: String,
         firstOpenKey: String? = null
     ): Boolean {
-        var version = getInt(versionKey, 0)
+        var version = readInt(versionKey)
         if (version == 0 && firstOpenKey != null) {
-            if (!getBoolean(firstOpenKey, true)) {
+            if (!readBoolean(firstOpenKey, true)) {
                 version = 1
             }
         }
@@ -112,26 +156,26 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
     }
 
     var bookInfoDeleteAlert: Boolean
-        get() = getBoolean("bookInfoDeleteAlert", true)
+        get() = readBoolean("bookInfoDeleteAlert", true)
         set(value) {
             putBoolean("bookInfoDeleteAlert", value)
         }
 
     var deleteBookOriginal: Boolean
-        get() = getBoolean("deleteBookOriginal")
+        get() = readBoolean("deleteBookOriginal")
         set(value) {
             putBoolean("deleteBookOriginal", value)
         }
 
     /** Last interval used by the per-book scheduled update dialog. */
     var bookAutoTaskIntervalHours: Int
-        get() = getInt("bookAutoTaskIntervalHours", 1)
+        get() = readInt("bookAutoTaskIntervalHours", 1)
         set(value) {
             putInt("bookAutoTaskIntervalHours", value)
         }
 
     var appCrash: Boolean
-        get() = getBoolean("appCrash")
+        get() = readBoolean("appCrash")
         set(value) {
             putBoolean("appCrash", value)
         }

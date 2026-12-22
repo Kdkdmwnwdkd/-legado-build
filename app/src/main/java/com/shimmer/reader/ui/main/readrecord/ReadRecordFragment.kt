@@ -3,6 +3,7 @@ package com.shimmer.reader.ui.main.readrecord
 import android.app.DatePickerDialog
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.util.Log
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
@@ -443,9 +444,16 @@ class ReadRecordFragment() : BaseFragment(R.layout.activity_read_record), MainFr
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             val loadDate = selectedDate
             val dashboard = withContext(IO) {
-                buildDashboard(loadDate)
+                // 数据加载失败只影响这一页，不能把整个应用带崩
+                runCatching { buildDashboard(loadDate) }
+                    .onFailure { Log.e("ReadRecordFragment", "build dashboard failed", it) }
+                    .getOrNull()
             }
             if (loadDate != selectedDate) return@launch
+            if (dashboard == null) {
+                toastOnUi("阅读记录加载失败，部分数据可能已损坏")
+                return@launch
+            }
             loadedDate = loadDate
             lastLoadTime = System.currentTimeMillis()
             renderDashboard(dashboard)
@@ -502,9 +510,15 @@ class ReadRecordFragment() : BaseFragment(R.layout.activity_read_record), MainFr
             recentBooks = recentBooks,
             dailyTimeline = dailyStats.take(14),
             hasDailyStats = dailyStats.isNotEmpty(),
-            recentCoverItems = ReadRecordWidgetStore.loadRecentVisualItems(5),
-            rankItems = ReadRecordWidgetStore.buildRankItems(),
-            goalConfig = ReadRecordWidgetStore.loadGoalConfig(),
+            recentCoverItems = runCatching {
+                ReadRecordWidgetStore.loadRecentVisualItems(5)
+            }.getOrDefault(emptyList()),
+            rankItems = runCatching {
+                ReadRecordWidgetStore.buildRankItems()
+            }.getOrDefault(emptyList()),
+            goalConfig = runCatching {
+                ReadRecordWidgetStore.loadGoalConfig()
+            }.getOrDefault(ReadRecordGoalConfig()),
             readBookCount = appDb.readRecordDao.allShow.size,
             latestRecentReadTime = appDb.readRecentBookDao.latestReadTime() ?: 0L
         )
