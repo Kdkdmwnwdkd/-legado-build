@@ -43,17 +43,27 @@ note "component=$ACT"
 # 每轮只 dump 一次界面，按优先级取第一个能点到的按钮，优先「取消/关闭」避免副作用。
 dismiss_dialogs() {
   local prefix="$1"
-  local rounds="${2:-8}"
-  local labels="取消|CANCEL|Cancel|暂不|以后再说|关闭|Close|CLOSE|知道了|跳过|同意|AGREE|Agree|接受|确定|OK|好的"
+  local rounds="${2:-10}"
+  # Wait 是模拟器慢时系统弹出的「System UI isn't responding / System UI 无响应」的等待按钮，
+  # 必须排在流程前面处理；否则 uiautomator 抓到的全是系统弹窗，测不到应用。
+  local labels="取消|CANCEL|Cancel|暂不|以后再说|Wait|等待|关闭|Close|CLOSE|知道了|跳过|同意|AGREE|Agree|接受|确定|OK|好的"
   local i=1
+  local empty=0
   while [ "$i" -le "$rounds" ]; do
     if tap_first "$labels" "$prefix-$i"; then
       sleep 3
-    else
-      note "dismiss[$prefix] 无弹窗，共 $((i-1)) 轮"
-      return 0
+      empty=0
+      i=$((i + 1))
+      continue
     fi
-    i=$((i + 1))
+    # dump 出空文件多半是 uiautomator 自己超时/崩了，重试几次
+    if [ ! -s "$OUT/ui-$prefix-$i.xml" ] && [ "$empty" -lt 3 ]; then
+      empty=$((empty + 1))
+      sleep 3
+      continue
+    fi
+    note "dismiss[$prefix] 无弹窗，共 $((i-1)) 轮"
+    return 0
   done
   note "dismiss[$prefix] 达到最大轮数 $rounds"
 }
@@ -145,8 +155,21 @@ PYEOF
   return 1
 }
 
+# 等系统 UI 稳定（模拟器刚开机时常弹「System UI isn't responding」，会挡住后续 dump）
+wait_system_idle() {
+  local n=0
+  while [ "$n" -lt 12 ]; do
+    if adb shell dumpsys window 2>/dev/null | grep -qE "mCurrentFocus=.*Launcher|mCurrentFocus=.*launcher"; then
+      return 0
+    fi
+    sleep 5
+    n=$((n + 1))
+  done
+}
+
 # ---------- 1. 安装 release 并生成首启数据 ----------
 note "== install release =="
+wait_system_idle
 adb install -r "$APK" > "$OUT/install-1.txt" 2>&1
 if ! grep -q "Success" "$OUT/install-1.txt"; then
   cat "$OUT/install-1.txt" | tee -a "$OUT/report.txt"
@@ -161,6 +184,11 @@ dump_ui "first-1"
 dismiss_dialogs "first" 8
 sleep 3
 shot "shot-1-first-launch"
+dump_ui "first-final"
+if grep -qE "isn't responding|无响应|System UI|用户隐私与协议" "$OUT/ui-first-final.xml" 2>/dev/null; then
+  note "::error::首启界面未稳定（仍是系统弹窗/隐私弹窗），本轮无效"
+  FAIL=1
+fi
 note "first-launch pid=$(adb shell pidof $PKG)"
 if [ -z "$(adb shell pidof $PKG)" ]; then
   note "::error::首启就退出了"
@@ -244,6 +272,11 @@ fi
 dismiss_dialogs "upgrade" 8
 sleep 4
 shot "shot-3-after-upgrade-12s"
+dump_ui "upgrade-final"
+if grep -qE "isn't responding|无响应|System UI|用户隐私与协议" "$OUT/ui-upgrade-final.xml" 2>/dev/null; then
+  note "::error::升级后界面未稳定（仍是系统弹窗/隐私弹窗），本轮无效"
+  FAIL=1
+fi
 note "pid@12s=$(adb shell pidof $PKG)"
 
 # 各 tab（与 emulator-smoke.sh 相同的实测比例）：我的 -> 发现 -> 书架 -> 搜索
