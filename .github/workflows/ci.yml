@@ -99,21 +99,6 @@ jobs:
           path: app/build/outputs/apk/app/release/*.apk
           if-no-files-found: ignore
 
-      # 存量 lint 问题尚未清理，先出报告不拦合并；下一轮按报告建立 baseline 后改为硬门禁。
-      - name: Lint (report only)
-        continue-on-error: true
-        run: ./gradlew :app:lintAppDebug --max-workers=2 --stacktrace
-
-      - name: Upload lint report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: lint-report
-          path: |
-            app/build/reports/lint-results-*.html
-            app/build/reports/lint-results-*.xml
-          if-no-files-found: ignore
-
   # 单测与编译分开，避免个别会挂起的用例把编译验证一起拖死。
   # 实测单变体下 12 分钟跑完且全绿，所以这里不再允许失败——
   # 能过才是合并门槛，否则这条 job 没有意义。
@@ -187,4 +172,78 @@ jobs:
         with:
           name: test-reports
           path: app/build/reports/tests/**
+          if-no-files-found: ignore
+
+  # Lint 与编译、单测并行：以前串在 build 后面要占 11 分钟，把整条流水线拖到 28 分钟。
+  # 存量问题尚未清理，先出报告不拦合并；下一轮按报告建立 baseline 后改为硬门禁。
+  lint:
+    name: CI / lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Tune memory for CI
+        # 37 万行 Kotlin + Compose/KSP，默认堆在标准 runner 上会 OOM
+        run: |
+          {
+            echo ""
+            echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            echo "kotlin.daemon.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
+          } >> gradle.properties
+
+      - name: Prepare Gradle distribution
+        # GitHub 的 gradle-distributions release 资产偶发 504，
+        # 官方源探测失败就切国内镜像，避免整条流水线卡在 wrapper 下载。
+        run: |
+          OFFICIAL="https://services.gradle.org/distributions/gradle-9.6.0-bin.zip"
+          MIRRORS=(
+            "https://mirrors.cloud.tencent.com/gradle/gradle-9.6.0-bin.zip"
+            "https://repo.huaweicloud.com/gradle/gradle-9.6.0-bin.zip"
+          )
+          probe() { curl -fsL -r 0-65535 --max-time 25 -o /dev/null "$1"; }
+          if probe "$OFFICIAL"; then
+            echo "官方源可用"
+            exit 0
+          fi
+          for M in "${MIRRORS[@]}"; do
+            if probe "$M"; then
+              echo "切换镜像: $M"
+              sed -i "s#^distributionUrl=.*#distributionUrl=${M}#" gradle/wrapper/gradle-wrapper.properties
+              exit 0
+            fi
+          done
+          echo "所有源均不可用，交给 wrapper 自行重试"
+
+      - name: Use Maven mirror
+        # 配合上一步：Maven Central 的 JetBrains 构件会 302 到 GitHub，
+        # 同样受 504 影响，这里换成国内镜像（仓库数量与 content 过滤不变）。
+        run: |
+          GUH="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GUH/init.d"
+          cp .github/ci/mirrors.gradle "$GUH/init.d/99-mirrors.gradle"
+          echo "Maven 镜像兜底已启用: $GUH/init.d/99-mirrors.gradle"
+
+      - name: Lint (report only)
+        continue-on-error: true
+        run: ./gradlew :app:lintAppDebug --max-workers=2 --stacktrace
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lint-report
+          path: |
+            app/build/reports/lint-results-*.html
+            app/build/reports/lint-results-*.xml
           if-no-files-found: ignore
