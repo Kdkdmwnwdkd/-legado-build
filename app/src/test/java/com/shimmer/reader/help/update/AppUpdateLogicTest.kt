@@ -151,15 +151,17 @@ class AppUpdateLogicTest {
     @Test
     fun `解析不出版本时退回 release tag`() {
         val info = asset("app-app-release.apk").assetToAppReleaseInfo(true, "", "v3.26.12221226")
-        assertEquals("v3.26.12221226", info.versionName)
+        // tag 的 v 前缀会被去掉，和版本名统一格式
+        assertEquals("3.26.12221226", info.versionName)
         assertEquals(0L, info.versionCode)
     }
 
     @Test
     fun `ABI 识别优先匹配 x86_64 而不是 x86`() {
-        assertEquals("arm64-v8a", asset("shimmer-arm64-v8a_app_3.26.1_100.apk").abi)
-        assertEquals("armeabi-v7a", asset("shimmer-armeabi-v7a_app_3.26.1_100.apk").abi)
-        assertEquals("x86_64", asset("shimmer-x86_64_app_3.26.1_100.apk").abi)
-        assertNull(asset("shimmer_3.26.1_100.apk").abi)
+        fun info(name: String) = asset(name).assetToAppReleaseInfo(false, "")
+        assertEquals("arm64-v8a", info("shimmer-arm64-v8a_app_3.26.1_100.apk").abi)
+        assertEquals("armeabi-v7a", info("shimmer-armeabi-v7a_app_3.26.1_100.apk").abi)
+        assertEquals("x86_64", info("shimmer-x86_64_app_3.26.1_100.apk").abi)
+        assertNull(info("shimmer_3.26.1_100.apk").abi)
     }
 }
