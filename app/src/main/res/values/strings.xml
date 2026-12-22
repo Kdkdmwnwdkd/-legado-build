@@ -2798,6 +2798,7 @@ bookUrl：%7$s
     <string name="toast_no_group">暂无分组</string>
     <string name="toast_no_play_url">暂无播放地址</string>
     <string name="toast_download_incomplete">未完成,下载的文件夹Download</string>
+    <string name="toast_apk_download_invalid">安装包下载不完整或已损坏，已删除，请重新下载</string>
     <string name="toast_heap_dump_disabled">未开启堆转储记录，请去其他设置里打开记录堆转储</string>
     <string name="toast_log_disabled">未开启日志记录，请去其他设置里打开记录日志</string>
     <string name="toast_book_not_found">未找到书籍</string>

@@ -86,15 +86,24 @@ object AppUpdateConfig {
      * 国内直连 github.com 与 api.github.com 常年跑不满带宽，
      * 用户没有自己配加速时默认走这个，失败会自动回退直连。
      */
-    private const val DEFAULT_PROXY_TEMPLATE = "https://gh-proxy.com/\${url}"
+    internal const val DEFAULT_PROXY_TEMPLATE = "https://gh-proxy.com/\${url}"
 
     fun applyGithubProxy(url: String): String {
         val template = selectedGithubProxyTemplate?.trim().orEmpty()
             .ifBlank { DEFAULT_PROXY_TEMPLATE }
+        return buildProxiedUrl(template, url)
+    }
+
+    /**
+     * 纯函数，方便单测：按模板拼出代理地址。
+     * 支持 `https://mirror/${url}`、`https://mirror/{url}` 和只写前缀三种写法。
+     */
+    internal fun buildProxiedUrl(template: String, url: String): String {
+        val normalized = template.trim()
         return when {
-            template.contains(URL_PLACEHOLDER) -> template.replace(URL_PLACEHOLDER, url)
-            template.contains("{url}") -> template.replace("{url}", url)
-            else -> template.trimEnd('/') + "/" + url
+            normalized.contains(URL_PLACEHOLDER) -> normalized.replace(URL_PLACEHOLDER, url)
+            normalized.contains("{url}") -> normalized.replace("{url}", url)
+            else -> normalized.trimEnd('/') + "/" + url
         }
     }
 }

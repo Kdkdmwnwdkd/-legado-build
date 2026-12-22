@@ -21,13 +21,17 @@ import com.shimmer.reader.utils.IntentType
 import com.shimmer.reader.utils.openFileUri
 import com.shimmer.reader.utils.servicePendingIntent
 import com.shimmer.reader.utils.toastOnUi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import splitties.init.appCtx
 import splitties.systemservices.downloadManager
 import splitties.systemservices.notificationManager
+import java.io.BufferedInputStream
+import java.util.zip.ZipInputStream
 
 /**
  * 下载文件
@@ -164,8 +168,59 @@ class DownloadService : BaseService() {
         if (!completeDownloads.contains(downloadId)) {
             completeDownloads.add(downloadId)
             val fileName = downloads[downloadId]?.fileName
-            openDownload(downloadId, fileName)
+            if (fileName?.endsWith(".apk", ignoreCase = true) == true) {
+                verifyApkDownload(downloadId, fileName)
+            } else {
+                openDownload(downloadId, fileName)
+            }
         }
+    }
+
+    /**
+     * 安装包下载完后先确认压缩包完整：DownloadManager 报成功只代表字节写完了，
+     * 代理缓存了错误页、传输被截断时同样会「下载成功」，直接拉起安装只会得到一个解析失败。
+     */
+    private fun verifyApkDownload(downloadId: Long, fileName: String?) {
+        val uri = runCatching { downloadManager.getUriForDownloadedFile(downloadId) }.getOrNull()
+        if (uri == null) {
+            onApkDownloadInvalid(downloadId, fileName)
+            return
+        }
+        lifecycleScope.launch {
+            val valid = withContext(Dispatchers.IO) { isCompleteApk(uri) }
+            if (valid) {
+                openDownload(downloadId, fileName)
+            } else {
+                onApkDownloadInvalid(downloadId, fileName)
+            }
+        }
+    }
+
+    private fun isCompleteApk(uri: Uri): Boolean {
+        return runCatching {
+            contentResolver.openInputStream(uri)?.use { input ->
+                ZipInputStream(BufferedInputStream(input)).use { zip ->
+                    var hasManifest = false
+                    var hasDex = false
+                    var entry = zip.nextEntry
+                    while (entry != null) {
+                        val name = entry.name
+                        if (name == "AndroidManifest.xml") hasManifest = true
+                        if (name.startsWith("classes") && name.endsWith(".dex")) hasDex = true
+                        entry = zip.nextEntry
+                    }
+                    hasManifest && hasDex
+                }
+            } ?: false
+        }.getOrDefault(false)
+    }
+
+    private fun onApkDownloadInvalid(downloadId: Long, fileName: String?) {
+        completeDownloads.remove(downloadId)
+        downloads.remove(downloadId)
+        runCatching { downloadManager.remove(downloadId) }
+        toastOnUi(R.string.toast_apk_download_invalid)
+        AppLog.put("安装包校验失败，可能下载不完整或代理返回了错误页面：$fileName")
     }
 
     private fun checkDownloadState() {
