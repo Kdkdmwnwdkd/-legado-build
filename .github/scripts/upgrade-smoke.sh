@@ -181,6 +181,11 @@ sleep 2
 # 所以恢复后要按原目录上下文 chcon 回去。
 DIR_CTX=$(adb shell "ls -dZ /data/data/$PKG" 2>/dev/null | grep -oE 'u:object_r:[^ ]+' | head -n 1 | tr -d '\r')
 note "data dir context=$DIR_CTX"
+# 必须在解包前记录应用 uid：主机 tar 里的 owner 是 runner 的 1001，
+# 解包会把 /data/data/<pkg> 本身也改成 1001（模拟器里是 radio），
+# 事后按 stat 取 uid 会把整个目录 chown 错，应用就再也读不到自己的数据。
+APP_OWNER=$(adb shell "stat -c %u:%g /data/data/$PKG" 2>/dev/null | tr -d '\r')
+note "app data owner=$APP_OWNER"
 
 adb shell "tar -cf /data/local/tmp/upgrade-smoke-base.tar -C /data/data/$PKG files shared_prefs databases" > "$OUT/tar-base.txt" 2>&1
 adb exec-out "cat /data/local/tmp/upgrade-smoke-base.tar" > "$OUT/base-data.tar" 2>/dev/null
@@ -202,7 +207,8 @@ adb push "$OUT/legacy-data.tar" /data/local/tmp/upgrade-smoke-legacy.tar > "$OUT
 adb shell "am force-stop $PKG"
 sleep 1
 adb shell "rm -rf /data/data/$PKG/files /data/data/$PKG/shared_prefs /data/data/$PKG/databases" 2>&1 | tee -a "$OUT/report.txt"
-adb shell "tar -xf /data/local/tmp/upgrade-smoke-legacy.tar -C /data/data/$PKG && chown -R \$(stat -c %u:%g /data/data/$PKG) /data/data/$PKG && restorecon -R /data/data/$PKG" 2>&1 | tee -a "$OUT/report.txt"
+OWNER_SPEC="${APP_OWNER:-10216:10216}"
+adb shell "tar -xf /data/local/tmp/upgrade-smoke-legacy.tar -C /data/data/$PKG && chown -R $OWNER_SPEC /data/data/$PKG && chmod -R u+rwX /data/data/$PKG && restorecon -R /data/data/$PKG" 2>&1 | tee -a "$OUT/report.txt"
 if [ -n "$DIR_CTX" ]; then
   adb shell "chcon -R $DIR_CTX /data/data/$PKG/shared_prefs /data/data/$PKG/files /data/data/$PKG/databases" 2>&1 | tee -a "$OUT/report.txt"
 fi
@@ -228,6 +234,13 @@ adb shell am start -W -n "$ACT" > "$OUT/launch-2.txt" 2>&1
 sleep 5
 shot "shot-2-after-upgrade-5s"
 dump_ui "upgrade-1"
+# 恢复出来的 local.xml 里 privacyPolicyOk=false 才应该弹隐私协议；
+# 如果又弹了，说明旧数据没被应用读到（权限/属主/SELinux 或注入路径有问题），
+# 这个测试就失去意义了，必须直接失败。
+if grep -q "用户隐私与协议" "$OUT/ui-upgrade-1.xml" 2>/dev/null; then
+  note "::error::升级后仍弹出隐私协议，旧数据未被应用读取（检查属主/SELinux）"
+  FAIL=1
+fi
 dismiss_dialogs "upgrade" 8
 sleep 4
 shot "shot-3-after-upgrade-12s"
@@ -245,6 +258,12 @@ tap_tab() {
   note "pid after tab $1%: $(adb shell pidof $PKG)"
 }
 tap_tab 73 "shot-4-mine"
+dump_ui "mine"
+if grep -q "旧版测试书" "$OUT/ui-mine.xml" 2>/dev/null; then
+  note "旧数据已生效：阅读记录页显示了注入的旧快照"
+else
+  note "::warning::阅读记录页未看到注入的旧快照文案（可能未渲染或数据没读到）"
+fi
 tap_tab 29 "shot-5-discovery"
 tap_tab 14 "shot-6-bookshelf"
 tap_tab 88 "shot-7-search"
